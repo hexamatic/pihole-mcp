@@ -87,7 +87,7 @@ jobs:
       # The certificate identity is pinned to the tag as well as the workflow
       # path, so a bundle re-signed by any other workflow, branch or release of
       # that repository fails the check rather than passing it.
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: "v3.1.2"
 
