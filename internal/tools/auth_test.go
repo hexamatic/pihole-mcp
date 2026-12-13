@@ -127,6 +127,22 @@ func TestAuthRevokeSession_NegativeID(t *testing.T) {
 	h.AssertNone(t, "", "")
 }
 
+// Session IDs start at 0, so a truncated 0.5 is a real session: the old
+// RequireInt revoked session 0 for it, which may be the web interface's.
+func TestAuthRevokeSession_FractionalIDRevokesNothing(t *testing.T) {
+	h := piholeHandler(map[string]any{
+		"/auth/session/0": nil,
+		"/auth/sessions":  map[string]any{"sessions": []any{}},
+	})
+	c := newTestClient(t, h)
+
+	text := callToolExpectError(t, authRevokeSessionHandler, c, map[string]any{"id": 0.5})
+	if !strings.Contains(text, "whole number") || !strings.Contains(text, "Nothing was revoked") {
+		t.Errorf("expected a whole-number refusal that says nothing was revoked, got: %s", text)
+	}
+	h.AssertNone(t, "", "")
+}
+
 func TestAuthRevokeSession_MissingIDNeverReachesTheAPI(t *testing.T) {
 	h := piholeHandler(map[string]any{})
 	c := newTestClient(t, h)

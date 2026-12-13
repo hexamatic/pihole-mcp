@@ -8,6 +8,13 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+### Fixed
+
+- **`pihole_teleporter_import` ran a live import for any `mode` other than exactly `plan`.** The tool checked only for `plan` and treated every other value as `apply`, and the list of modes in its schema is advice rather than a check, so a typo such as `pland`, a capital letter, or a value that was not text replaced the configuration, gravity tables and DHCP leases of a caller who only meant to see what the archive held. A mode other than `apply` or `plan` is now refused before anything is sent, saying nothing was imported. Present since v0.10.0.
+- **`pihole_dns_set_blocking` made a permanent change when given a timer of zero, a negative timer, or one that was not a number.** The tool dropped any such timer without a word and sent the change alone, so a pause meant to end by itself switched blocking off for the whole network until someone noticed, and was reported as done. FTL treats the same values as no timer, so passing them on would not have helped. A timer is now refused unless it is a number of seconds, 1 or more, and the refusal says nothing was changed. A timer sent as JSON `null` still means no timer. Present since v0.1.0.
+- **`pihole_network_delete_device`, `pihole_auth_revoke_session` and `pihole_info_dismiss_message` acted on a different record when given an ID with a fraction.** The ID was rounded towards zero, so `12.9` deleted device 12 and `0.5` revoked session 0, which may be the web interface's. An ID must now be a whole number of 0 or more, and anything else is refused with the reason and where to find the right ID, rather than the old "id is required". Present since v0.2.0 for sessions, v0.3.0 for devices and v0.6.0 for messages.
+- **`pihole_local_cname_add` stored a different TTL from the one it was given.** A TTL with a fraction was rounded towards zero, and a negative TTL, or one that was not a number, was dropped so the record took Pi-hole's default. A TTL that is not a whole number from 0 to 604800 is now refused, saying nothing was added. Present since v0.9.0.
+
 ## [v0.10.0] - 2026-11-02
 
 ### Highlights

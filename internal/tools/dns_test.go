@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -101,4 +102,45 @@ func TestDNSSetBlocking_PausingNeedsNoCheck(t *testing.T) {
 	rec := piholeHandler(map[string]any{"POST /dns/blocking": map[string]any{"blocking": "disabled", "timer": 300}})
 	callTool(t, dnsSetBlockingHandler, newTestClient(t, rec), map[string]any{"blocking": false, "timer": 300.0})
 	rec.AssertNone(t, "GET", "/dns/blocking")
+}
+
+// FTL treats a timer of zero, a negative timer and a timer that is not a
+// number as no timer at all (measured against FTL v6.9), and the handler used
+// to drop any such value without a word. Either way a pause the caller asked
+// to end by itself became a permanent change for the whole network, reported
+// as done. A sub-second timer is refused with them: the schema asks for 1 or
+// more, and the reply could only call it "0 seconds".
+func TestDNSSetBlocking_TimerThatIsNotAPositiveNumberChangesNothing(t *testing.T) {
+	for _, timer := range []any{-60.0, 0.0, 0.5, "soon", "Inf", true} {
+		t.Run(fmt.Sprint(timer), func(t *testing.T) {
+			rec := piholeHandler(map[string]any{
+				"POST /dns/blocking": map[string]any{"blocking": "disabled", "timer": nil},
+			})
+			text := callToolExpectError(t, dnsSetBlockingHandler, newTestClient(t, rec), map[string]any{
+				"blocking": false, "timer": timer,
+			})
+			if !strings.Contains(text, "Nothing was changed") || !strings.Contains(text, "omit timer") {
+				t.Errorf("expected the refusal to say nothing changed and how to make a permanent change, got: %s", text)
+			}
+			rec.AssertNone(t, "POST", "/dns/blocking")
+		})
+	}
+}
+
+// JSON null is how some clients spell an optional argument they were not
+// given, so it means the same as leaving the timer out.
+func TestDNSSetBlocking_NullTimerIsAPermanentChange(t *testing.T) {
+	rec := piholeHandler(map[string]any{"POST /dns/blocking": map[string]any{"blocking": "disabled", "timer": nil}})
+	callTool(t, dnsSetBlockingHandler, newTestClient(t, rec), map[string]any{"blocking": false, "timer": nil})
+	req := rec.Only(t, "POST", "/dns/blocking")
+	req.AssertBodyKeys(t, "blocking")
+	req.AssertField(t, "blocking", false)
+}
+
+// FTL counts a fractional timer down as given (2.6 read back as 2.5 a moment
+// later on v6.9), so it is passed through rather than rounded.
+func TestDNSSetBlocking_FractionalTimerIsSentAsGiven(t *testing.T) {
+	rec := piholeHandler(map[string]any{"POST /dns/blocking": map[string]any{"blocking": "disabled", "timer": 1.5}})
+	callTool(t, dnsSetBlockingHandler, newTestClient(t, rec), map[string]any{"blocking": false, "timer": 1.5})
+	rec.Only(t, "POST", "/dns/blocking").AssertField(t, "timer", 1.5)
 }

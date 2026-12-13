@@ -68,7 +68,7 @@ Enable or disable DNS blocking. With a timer, Pi-hole switches to the opposite s
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `blocking` | boolean | Yes | True to enable blocking, false to disable. |
-| `timer` | number | No | Seconds until Pi-hole switches to the opposite state. Omit for a permanent change. |
+| `timer` | number (min 1) | No | Seconds until Pi-hole switches to the opposite state, 1 or more. Omit for a permanent change. |
 
 ## Local DNS
 

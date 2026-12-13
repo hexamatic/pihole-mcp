@@ -131,6 +131,21 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		// Input schema validation is off, so the enum on mode is advice, and
+		// anything that was not exactly "plan" used to run a live import.
+		mode := "apply"
+		if v, given := req.GetArguments()["mode"]; given && v != nil {
+			s, ok := v.(string)
+			if !ok {
+				s = argText(v)
+			}
+			if err := checkEnum("mode", s, []string{"apply", "plan"}); err != nil {
+				return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was imported. Use mode=plan to see "+
+					"what the archive holds, or leave mode out to import it.")), nil
+			}
+			mode = s
+		}
+
 		filePath, err := req.RequireString("file_path")
 		if err != nil {
 			return mcp.NewToolResultError("Parameter 'file_path' is required"), nil
@@ -159,7 +174,7 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			},
 		}
 
-		if req.GetString("mode", "apply") == "plan" {
+		if mode == "plan" {
 			return importPlan(archiveFile, archiveInfo, gravityArchivePath(ctx, c), importConfig, importGravity, importDHCP), nil
 		}
 

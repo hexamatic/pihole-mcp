@@ -374,6 +374,19 @@ func TestInfoDismissMessage_RequiresID(t *testing.T) {
 	rec.AssertNone(t, "", "")
 }
 
+// A truncated 12.9 dismissed message 12, which then no longer told anyone
+// about the problem it described.
+func TestInfoDismissMessage_FractionalIDDismissesNothing(t *testing.T) {
+	rec := piholeHandler(map[string]any{"/info/messages/12": map[string]any{}})
+	c := newTestClient(t, rec)
+
+	text := callToolExpectError(t, infoDismissMessageHandler, c, map[string]any{"id": 12.9})
+	if !strings.Contains(text, "whole number") || !strings.Contains(text, "pihole_info_messages") {
+		t.Errorf("expected a whole-number refusal that points at pihole_info_messages, got: %s", text)
+	}
+	rec.AssertNone(t, "", "")
+}
+
 func TestInfoDatabase_RealFixture(t *testing.T) {
 	c := newTestClient(t, piholeHandler(map[string]any{
 		"/info/database": loadFixture(t, "info_database"),

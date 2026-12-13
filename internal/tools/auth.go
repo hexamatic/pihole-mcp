@@ -64,12 +64,10 @@ func authRevokeSessionHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		id, err := req.RequireInt("id")
+		id, err := requireID(req, "id")
 		if err != nil {
-			return mcp.NewToolResultError("Parameter 'id' is required"), nil
-		}
-		if id < 0 {
-			return mcp.NewToolResultError(fmt.Sprintf("id must not be negative (got %d)", id)), nil
+			return mcp.NewToolResultError(withAdvice(err.Error(),
+				"Nothing was revoked. Use pihole_auth_sessions to list the session IDs.")), nil
 		}
 
 		// The description has always promised this, and nothing enforced it:
