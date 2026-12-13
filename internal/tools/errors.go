@@ -54,7 +54,8 @@ func toolErrorText(action string, err error) string {
 			"sessions, or an application password while webserver.api.app_sudo is true; the password this "+
 			"server uses for that Pi-hole (PIHOLE_PASSWORD, or PIHOLE_<n>_PASSWORD for a numbered instance) "+
 			"is neither. To see or end sessions without changing anything, use the Pi-hole web interface "+
-			"(Settings > Web Interface / API). Otherwise use the admin password, or, if it is an application "+
+			"(Settings > Web Interface / API). Otherwise use the admin password (only if two-factor authentication "+
+			"is off, since this server cannot send a TOTP code), or, if it is an application "+
 			"password, turn on webserver.api.app_sudo (Settings > All Settings, or "+
 			"`pihole-FTL --config webserver.api.app_sudo true` on the Pi-hole), which also lets it change "+
 			"settings and export or import backups.",
@@ -65,7 +66,8 @@ func toolErrorText(action string, err error) string {
 			"application password read settings but not change them, export a backup or import one while "+
 			"webserver.api.app_sudo is false. Turn on webserver.api.app_sudo in the Pi-hole web interface "+
 			"(Settings > All Settings) or with `pihole-FTL --config webserver.api.app_sudo true` on the Pi-hole, "+
-			"or use the admin password instead. This server cannot change the setting itself while it is "+
+			"or use the admin password instead (only if two-factor authentication is off, since this server cannot "+
+			"send a TOTP code). This server cannot change the setting itself while it is "+
 			"logged in with the application password.",
 			forbiddenErr.Message)
 	case errors.As(err, &forbiddenErr):

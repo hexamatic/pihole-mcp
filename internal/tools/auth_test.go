@@ -201,6 +201,7 @@ func TestAuthSessions_AppPasswordOnFTL69ExplainsAppSudo(t *testing.T) {
 			for _, want := range []string{
 				"list or end API sessions", "webserver.api.app_sudo", "admin password",
 				"Settings > Web Interface / API", "also lets it change settings", "PIHOLE_<n>_PASSWORD",
+				"two-factor authentication is off",
 			} {
 				if !strings.Contains(text, want) {
 					t.Errorf("reply should mention %q, got: %s", want, text)
