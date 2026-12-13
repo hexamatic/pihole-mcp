@@ -438,6 +438,8 @@ Useful when you don't have Go installed or want to run the server on a remote ho
 
 The `-v` mount is there for `pihole_teleporter_export`. Without it, a backup is written inside the container's own filesystem and is gone as soon as `--rm` removes the container on exit. Add `-e PIHOLE_BACKUP_DIR=/backups` to keep every backup on the host under a name of its own, or pass an `output_path` inside the mount (e.g. `/backups/pihole-2026-11-02.zip`). An export never replaces an existing file, so a fixed `output_path` works only once.
 
+On Linux, the container runs as the image's unprivileged `nonroot` user (UID 65532), which cannot write to a host directory owned by your account. Export then fails with "permission denied", and so do imports and syncs, which back up first. Either run the container as yourself by adding `"--user", "1000:1000"` to `args` before the image name (your own UID and GID, from `id -u` and `id -g`), or give the directory to the container's user once with `sudo chown 65532:65532 /host/path/for/backups`. Docker Desktop on macOS and Windows maps ownership for you, so neither is needed there.
+
 To check the container can reach your Pi-hole, run the same image with `-check`. Remember that `localhost` inside a container is the container itself, which is the usual cause of a failure here:
 
 ```bash
@@ -750,8 +752,8 @@ Pi-hole allows a limited number of concurrent API sessions (`webserver.api.max_s
 
 pihole-mcp releases its seat on shutdown, but a session left behind by a process that was killed rather than stopped will hold one until it expires. Three ways out, in order of preference:
 
-1. **Free a seat.** Ask for the session list (`pihole_auth_sessions`) and revoke one that is idle (`pihole_auth_revoke_session`).
-2. **Raise the cap.** On a machine with a handful of integrations, 16 is low:
+1. **Free a seat from somewhere already logged in.** A Pi-hole web interface tab that is still logged in can end idle sessions under Settings > Web Interface / API, "Currently active sessions". pihole-mcp cannot do this for you until it has a seat of its own; once it has one, `pihole_auth_sessions` and `pihole_auth_revoke_session` can tidy up the rest (with an application password on FTL v6.9 or later, only while `webserver.api.app_sudo` is on).
+2. **Raise the cap.** On a machine with a handful of integrations, 16 is low. Pick a number above the current value; from the default of 16, for example:
    ```bash
    pihole-FTL --config webserver.api.max_sessions 32
    ```
