@@ -8,6 +8,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+### Fixed
+
+- **The README's Docker example for keeping backups failed on Linux.** The image runs as an unprivileged user (UID 65532), which cannot write to a host directory owned by the person running it, so following the example gave "permission denied" on every export, and imports and syncs refused to run because the backup they take first failed. The README now says to add `--user` with your own UID and GID, or to hand the directory to UID 65532, and that Docker Desktop needs neither. Present since v0.10.0.
+
 ## [v0.10.0] - 2026-11-02
 
 ### Highlights
