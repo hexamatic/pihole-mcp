@@ -438,6 +438,8 @@ Useful when you don't have Go installed or want to run the server on a remote ho
 
 The `-v` mount is there for `pihole_teleporter_export`. Without it, a backup is written inside the container's own filesystem and is gone as soon as `--rm` removes the container on exit. Add `-e PIHOLE_BACKUP_DIR=/backups` to keep every backup on the host under a name of its own, or pass an `output_path` inside the mount (e.g. `/backups/pihole-2026-11-02.zip`). An export never replaces an existing file, so a fixed `output_path` works only once.
 
+On Linux, the container runs as the image's unprivileged `nonroot` user (UID 65532), which cannot write to a host directory owned by your account. Export then fails with "permission denied", and so do imports and syncs, which back up first. Either run the container as yourself by adding `"--user", "1000:1000"` to `args` before the image name (your own UID and GID, from `id -u` and `id -g`), or give the directory to the container's user once with `sudo chown 65532:65532 /host/path/for/backups`. Docker Desktop on macOS and Windows maps ownership for you, so neither is needed there.
+
 To check the container can reach your Pi-hole, run the same image with `-check`. Remember that `localhost` inside a container is the container itself, which is the usual cause of a failure here:
 
 ```bash
