@@ -82,11 +82,13 @@ func TestLoadInstance_RefusesAnAtAfterTheHost(t *testing.T) {
 			}
 		})
 	}
-	// A password with an @ escaped is accepted.
-	t.Setenv("PIHOLE_URL", "http://admin:p%40ss@pi.hole")
-	t.Setenv("PIHOLE_PASSWORD", "x")
-	if _, err := loadInstance("PIHOLE", "primary"); err != nil {
-		t.Errorf("an escaped @ should be accepted: %v", err)
+	// An escaped @, in the password or in a reverse proxy's path, is accepted.
+	for _, ok := range []string{"http://admin:p%40ss@pi.hole", "https://proxyuser:example@proxy.example/sites/team%40lab"} { //nolint:gosec // G101: made-up credentials
+		t.Setenv("PIHOLE_URL", ok)
+		t.Setenv("PIHOLE_PASSWORD", "x")
+		if _, err := loadInstance("PIHOLE", "primary"); err != nil {
+			t.Errorf("%s should be accepted: %v", ok, err)
+		}
 	}
 }
 

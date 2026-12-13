@@ -58,15 +58,18 @@ jobs:
       # This job validates with its own copy of publish-mcp.yml's verified
       # download. A change to the publisher version or its certificate
       # identity in one copy only would pass here and fail at the next tag,
-      # so the two copies must match line for line, comments aside.
+      # so the two steps must be identical once parsed: comments and blank
+      # lines do not count, every value does. yq is on GitHub's Ubuntu runners.
       - name: Publisher install matches publish-mcp.yml
         run: |
-          block() {
-            awk '/uses: sigstore\/cosign-installer@/{on=1} on&&/^ *$/{n++; if(n==2){exit}} on{sub(/^ +/,""); print}' "$1" |
-              grep -v -e '^#' -e '^$'
+          steps() {
+            yq -o=json -I=0 '[.jobs[].steps[] | select(.name == "Install mcp-publisher" or ((.uses // "") | test("^sigstore/cosign-installer@")))]' "$1"
           }
-          if ! diff <(block .github/workflows/mcp-validate.yml) <(block .github/workflows/publish-mcp.yml); then
-            echo "::error::the cosign and mcp-publisher install steps differ between mcp-validate.yml and publish-mcp.yml; change both together"
+          mine=$(steps .github/workflows/mcp-validate.yml)
+          theirs=$(steps .github/workflows/publish-mcp.yml)
+          if [ "$(echo "$mine" | yq 'length')" != "2" ] || [ "$mine" != "$theirs" ]; then
+            echo "::error::the cosign and mcp-publisher install steps differ between mcp-validate.yml and publish-mcp.yml, or one is missing; change both together"
+            diff <(echo "$mine" | yq -P) <(echo "$theirs" | yq -P) || true
             exit 1
           fi
 

@@ -376,7 +376,7 @@ func loadInstance(prefix, name string) (InstanceConfig, error) {
 		// ended the authority early: "http://admin:123/ss@pi.hole" parses
 		// as host admin:123, so the server would connect there, and the
 		// transport error would print the whole URL, password included.
-		if strings.Contains(rawURL, "@") && (u.User == nil || strings.ContainsAny(u.Path+u.RawQuery+u.Fragment, "@")) {
+		if strings.Contains(rawURL, "@") && (u.User == nil || atAfterHost(u)) {
 			return InstanceConfig{}, fmt.Errorf("%s_URL has an @ after the host, so part of it would be read as the host (got %q). "+
 				"If a password in the URL contains / ? # or @, percent-encode them as %%2F %%3F %%23 %%40", prefix, RedactURL(rawURL))
 		}
@@ -496,7 +496,7 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 // the URL can be printed. Error messages, -check output and logs all print
 // the configured URL, and used to print the password with it.
 func RedactURL(raw string) string {
-	if u, err := url.Parse(raw); err == nil && u.User != nil && !strings.Contains(u.Path+u.RawQuery+u.Fragment, "@") {
+	if u, err := url.Parse(raw); err == nil && u.User != nil && !atAfterHost(u) {
 		return u.Redacted()
 	}
 	// Unparseable, parsed without seeing the userinfo (no scheme), or with an
@@ -520,6 +520,13 @@ func RedactURL(raw string) string {
 	// the only safe reading is the one that hides the most. A URL with an @
 	// in its path loses its host from the display, which costs nothing.
 	return raw[:start] + "xxxxx" + raw[at:]
+}
+
+// atAfterHost reports whether a literal @ follows the host, in the path,
+// query or fragment as written. A percent-encoded one (%40) is part of a path
+// such as a reverse proxy's prefix, and is not counted.
+func atAfterHost(u *url.URL) bool {
+	return strings.Contains(u.EscapedPath()+"?"+u.RawQuery+"#"+u.EscapedFragment(), "@")
 }
 
 // reservedInstanceNames cannot name an instance. "all" is what the instance
