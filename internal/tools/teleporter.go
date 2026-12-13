@@ -107,18 +107,13 @@ func checkBackupArchive(r io.ReaderAt, size int64) error {
 			_ = rc.Close()
 		}
 		if err != nil {
-			return fmt.Errorf("the archive Pi-hole sent is damaged: %s cannot be read (%w)", flattenName(f.Name), err)
+			return fmt.Errorf("the archive Pi-hole sent is damaged: %s cannot be read (%w)", format.Untrusted(f.Name), err)
 		}
 	}
 	if !hasConfig {
 		return fmt.Errorf("the archive Pi-hole sent holds no %s, which every Pi-hole v6 backup contains", backupConfigEntry)
 	}
 	return nil
-}
-
-// flattenName puts an archive entry name on one line for an error.
-func flattenName(name string) string {
-	return strings.Join(strings.Fields(name), " ")
 }
 
 // snapshotSizeNote is the warning for a rollback backup larger than Pi-hole
@@ -262,6 +257,9 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			text := toolErrorText("import backup", err)
 			if snapshot != "" {
 				text = withAdvice(text, "The configuration from before the import is backed up at "+snapshot+".")
+				if note := snapshotSizeNote(snapshot); note != "" {
+					text = withAdvice(text, note)
+				}
 			}
 			return mcp.NewToolResultError(text), nil
 		}

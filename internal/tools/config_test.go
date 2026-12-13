@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hexamatic/pihole-mcp/internal/pihole"
@@ -259,10 +260,10 @@ func TestConfigSet_Error(t *testing.T) {
 	// The read before the write succeeds, so the PATCH goes out, and the
 	// refusal is Pi-hole's answer to the write itself.
 	rec := piholeHandler(map[string]any{"GET /config": detailedConfig()})
-	patched := false
+	var patched atomic.Bool
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch && r.URL.Path == "/api/config" {
-			patched = true
+			patched.Store(true)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"key":"bad_request","message":"Invalid config","hint":"Check JSON"}}`))
@@ -274,7 +275,7 @@ func TestConfigSet_Error(t *testing.T) {
 	text := callToolExpectError(t, configSetHandler, c, map[string]any{
 		"config": `{"dns":{"cache":{"size":20000}}}`,
 	})
-	if !patched {
+	if !patched.Load() {
 		t.Fatal("the write was never sent, so this tested the read before it")
 	}
 	if !strings.Contains(text, "Invalid config") {

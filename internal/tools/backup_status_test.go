@@ -684,3 +684,33 @@ func TestTeleporterImport_NothingImportedStillNamesTheBackup(t *testing.T) {
 	}
 	_ = os.Remove(strings.TrimSuffix(after, "."))
 }
+
+func TestCheckBackupArchive_NamesADamagedEntryAsUntrustedText(t *testing.T) {
+	// An entry name comes from the network, and went into the error with
+	// its line breaks and text direction controls intact.
+	name := "etc/pihole/\u202egravity\n.db"
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, n := range []string{backupConfigEntry, name} {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: n, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("contents of the entry"))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Damage the second entry's data, so its CRC fails.
+	body := buf.Bytes()
+	i := bytes.LastIndex(body, []byte("contents of the entry"))
+	body[i] = 'C'
+
+	err := checkBackupArchive(bytes.NewReader(body), int64(len(body)))
+	if err == nil {
+		t.Fatal("expected the damaged entry to fail the check")
+	}
+	if strings.ContainsAny(err.Error(), "\u202e\n") {
+		t.Errorf("the error carries the entry name's control characters: %q", err.Error())
+	}
+}
