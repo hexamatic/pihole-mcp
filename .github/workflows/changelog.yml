@@ -20,6 +20,13 @@ permissions:
 jobs:
   enforce:
     name: Enforce CHANGELOG.md update
+    # Dependabot PRs are exempt by author as well as by label. Dependabot adds
+    # its labels a few seconds after opening the PR, and the run that survives
+    # the concurrency group can carry an event payload from before they were
+    # added, so the label skip alone failed #103 and #105 at random. A skipped
+    # job counts as passing for a required check. Dependency bumps are rolled
+    # into the release's Dependencies section at release-prep time.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

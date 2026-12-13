@@ -1,0 +1,25 @@
+{
+  "atime": 1797159218,
+  "ctime": 1797159218,
+  "earliest_timestamp": 1797072818.7775452,
+  "earliest_timestamp_disk": 0,
+  "mode": "rw-r-----",
+  "mtime": 1797159218,
+  "owner": {
+    "group": {
+      "gid": 1000,
+      "name": "pihole"
+    },
+    "user": {
+      "info": "",
+      "name": "pihole",
+      "uid": 1000
+    }
+  },
+  "queries": 26,
+  "queries_disk": 0,
+  "size": 90112,
+  "sqlite_version": "3.54.1",
+  "took": 0.00018835067749023438,
+  "type": "Regular file"
+}

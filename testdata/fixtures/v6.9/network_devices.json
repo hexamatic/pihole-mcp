@@ -1,0 +1,45 @@
+{
+  "devices": [
+    {
+      "firstSeen": 1797159240,
+      "hwaddr": "00:00:00:00:00:00",
+      "id": 1,
+      "interface": "lo",
+      "ips": [
+        {
+          "ip": "127.0.0.1",
+          "lastSeen": 1797159240,
+          "name": null,
+          "nameUpdated": 0
+        },
+        {
+          "ip": "::1",
+          "lastSeen": 1797159240,
+          "name": null,
+          "nameUpdated": 0
+        }
+      ],
+      "lastQuery": 0,
+      "macVendor": "virtual interface",
+      "numQueries": 0
+    },
+    {
+      "firstSeen": 1797159240,
+      "hwaddr": "ba:5d:d8:a9:f6:5b",
+      "id": 2,
+      "interface": "eth0",
+      "ips": [
+        {
+          "ip": "172.20.0.3",
+          "lastSeen": 1797159240,
+          "name": null,
+          "nameUpdated": 0
+        }
+      ],
+      "lastQuery": 0,
+      "macVendor": "",
+      "numQueries": 0
+    }
+  ],
+  "took": 0.00090861320495605469
+}

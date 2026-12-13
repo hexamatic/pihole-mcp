@@ -8,6 +8,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+### Security
+
+- **The v0.10.0 binaries and images carry seven reachable Go standard library advisories.** They were built with go1.27.3, and GO-2026-6859 (`net/http`), GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 were disclosed after it shipped; all are fixed in go1.27.5, which this release is built with. `golang.org/x/net` moves to 0.65.0, because GO-2026-7051 and GO-2026-7052 are in its HTTP/2 and IDNA code as well, with `golang.org/x/sys` 0.51.0 and `golang.org/x/text` 0.45.0 alongside it. Every reachable advisory `govulncheck` reports against the previous build is cleared.
+
 ### Fixed
 
 - **A Pi-hole on FTL v6.8 got no security warning, although FTL v6.9 fixes seven published advisories for it.** `pihole-mcp -check`, `pihole_info_version` and `pihole_padd` warn when a Pi-hole runs an FTL release with published security advisories, but the list they check was last updated for v6.8. It now includes the seven advisories FTL v6.9 fixes, the worst rated high ([GHSA-pj9m-9623-2g75](https://github.com/pi-hole/FTL/security/advisories/GHSA-pj9m-9623-2g75)), so a v6.8 Pi-hole is told to update and older releases report the full count.
