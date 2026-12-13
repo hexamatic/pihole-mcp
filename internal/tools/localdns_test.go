@@ -64,6 +64,7 @@ func TestLocalDNSList_Empty(t *testing.T) {
 // tool-level test covered it before.
 func TestLocalDNSAdd_EscapesTheSpaceInTheRecord(t *testing.T) {
 	rec := piholeHandler(map[string]any{
+		"GET /config/dns/hosts":                   restartFlag("dns.hosts", false),
 		"/config/dns/hosts/192.168.1.50 nas.home": map[string]any{},
 	})
 	c := newTestClient(t, rec)
@@ -85,6 +86,7 @@ func TestLocalDNSAdd_EscapesTheSpaceInTheRecord(t *testing.T) {
 
 func TestLocalDNSAdd_IPv6IsAnAAAARecord(t *testing.T) {
 	rec := piholeHandler(map[string]any{
+		"GET /config/dns/hosts":              restartFlag("dns.hosts", false),
 		"/config/dns/hosts/fd00::1 nas.home": map[string]any{},
 	})
 	c := newTestClient(t, rec)
@@ -132,8 +134,9 @@ func TestLocalDNSDelete_KeepsTheOtherNamesOnTheLine(t *testing.T) {
 	// delete them all. The setting is written back whole with the line
 	// reduced in place, in one request that FTL applies or refuses entirely.
 	rec := piholeHandler(map[string]any{
-		"/config/dns":   nestedDNS([]any{"192.168.1.50 nas nas.home", "10.0.0.5 pi.home"}, nil),
-		"PATCH /config": map[string]any{},
+		"GET /config/dns/hosts": restartFlag("dns.hosts", false),
+		"/config/dns":           nestedDNS([]any{"192.168.1.50 nas nas.home", "10.0.0.5 pi.home"}, nil),
+		"PATCH /config":         map[string]any{},
 	})
 	c := newTestClient(t, rec)
 
@@ -155,8 +158,9 @@ func TestLocalDNSDelete_ReducedLineAlreadyStored(t *testing.T) {
 	// The line without the name is already stored on its own, so the
 	// original goes and nothing is stored twice.
 	rec := piholeHandler(map[string]any{
-		"/config/dns":   nestedDNS([]any{"192.168.1.50 nas nas.home", "192.168.1.50 nas"}, nil),
-		"PATCH /config": map[string]any{},
+		"GET /config/dns/hosts": restartFlag("dns.hosts", false),
+		"/config/dns":           nestedDNS([]any{"192.168.1.50 nas nas.home", "192.168.1.50 nas"}, nil),
+		"PATCH /config":         map[string]any{},
 	})
 	c := newTestClient(t, rec)
 
@@ -166,7 +170,9 @@ func TestLocalDNSDelete_ReducedLineAlreadyStored(t *testing.T) {
 
 func TestLocalDNSDelete_DeletesASingleNameLine(t *testing.T) {
 	rec := piholeHandler(map[string]any{
-		"/config/dns": nestedDNS([]any{"10.0.0.5 pi.home"}, nil),
+		"/config/dns":           nestedDNS([]any{"10.0.0.5 pi.home"}, nil),
+		"GET /config/dns/hosts": restartFlag("dns.hosts", false),
+
 		"DELETE /config/dns/hosts/10.0.0.5 pi.home": map[string]any{},
 	})
 	c := newTestClient(t, rec)
@@ -181,7 +187,8 @@ func TestLocalDNSDelete_DeletesASingleNameLine(t *testing.T) {
 
 func TestLocalDNSDelete_MatchesAnIPv6AddressHoweverItIsWritten(t *testing.T) {
 	rec := piholeHandler(map[string]any{
-		"/config/dns": nestedDNS([]any{"fd00:0:0::5 nas.home"}, nil),
+		"GET /config/dns/hosts": restartFlag("dns.hosts", false),
+		"/config/dns":           nestedDNS([]any{"fd00:0:0::5 nas.home"}, nil),
 		"DELETE /config/dns/hosts/fd00:0:0::5 nas.home": map[string]any{},
 	})
 	c := newTestClient(t, rec)
@@ -270,6 +277,8 @@ func TestLocalDNSDelete_NoMatchDeletesNothing(t *testing.T) {
 func TestLocalCNAMEAdd_WithAndWithoutTTL(t *testing.T) {
 	t.Run("without ttl", func(t *testing.T) {
 		rec := piholeHandler(map[string]any{
+			"GET /config/dns/cnameRecords": restartFlag("dns.cnameRecords", true),
+			"/info/ftl":                    ftlUp,
 			"/config/dns/cnameRecords/files.home,nas.home": map[string]any{},
 		})
 		c := newTestClient(t, rec)
@@ -283,6 +292,8 @@ func TestLocalCNAMEAdd_WithAndWithoutTTL(t *testing.T) {
 
 	t.Run("with ttl", func(t *testing.T) {
 		rec := piholeHandler(map[string]any{
+			"GET /config/dns/cnameRecords": restartFlag("dns.cnameRecords", true),
+			"/info/ftl":                    ftlUp,
 			"/config/dns/cnameRecords/files.home,nas.home,300": map[string]any{},
 		})
 		c := newTestClient(t, rec)
@@ -296,7 +307,9 @@ func TestLocalCNAMEAdd_WithAndWithoutTTL(t *testing.T) {
 
 func TestLocalCNAMEDelete_MatchesOnAliasAlone(t *testing.T) {
 	rec := piholeHandler(map[string]any{
-		"/config/dns": nestedDNS(nil, []any{"files.home,nas.home,300", "www.home,nas.home"}),
+		"GET /config/dns/cnameRecords": restartFlag("dns.cnameRecords", true),
+		"/info/ftl":                    ftlUp,
+		"/config/dns":                  nestedDNS(nil, []any{"files.home,nas.home,300", "www.home,nas.home"}),
 		"DELETE /config/dns/cnameRecords/files.home,nas.home,300": map[string]any{},
 	})
 	c := newTestClient(t, rec)

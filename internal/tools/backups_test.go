@@ -19,7 +19,7 @@ func withBackupDir(t *testing.T) string {
 
 func exportClient(t *testing.T) *recorder {
 	t.Helper()
-	return piholeRawHandler(nil, map[string]string{"/teleporter": "PK\x03\x04fakezipdata"})
+	return piholeRawHandler(nil, map[string]string{"/teleporter": exportArchive(t)})
 }
 
 func TestTeleporterExport_NeverReplacesAFile(t *testing.T) {

@@ -99,6 +99,27 @@ func TestActionFlushLogs_Success(t *testing.T) {
 	rec.Only(t, "POST", "/action/flush/logs").AssertNoQueryString(t)
 }
 
+func TestActionFlushLogs_ReplyDoesNotUnderstateWhatWasDeleted(t *testing.T) {
+	// Before FTL v6.8 a flush deletes every query in the long-term database,
+	// not only the last 24 hours. The reply said "Last 24 hours purged" on
+	// every version, so on v6.7 it told the user most of their history was
+	// still there after it had gone.
+	rec := piholeHandler(map[string]any{
+		"/action/flush/logs": map[string]any{"success": true},
+	})
+	c := newTestClient(t, rec)
+
+	text := callTool(t, actionFlushLogsHandler, c, nil)
+	if strings.Contains(text, "Last 24 hours purged") {
+		t.Errorf("the reply must not limit the deletion to 24 hours, got: %s", text)
+	}
+	for _, want := range []string{"last 24 hours", "Before FTL v6.8", "every query in the long-term database"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("reply should say %q, matching the tool description, got: %s", want, text)
+		}
+	}
+}
+
 func TestActionFlushNetwork_Success(t *testing.T) {
 	rec := piholeHandler(map[string]any{
 		"/action/flush/network": map[string]any{"success": true},

@@ -134,6 +134,7 @@ func TestConfigGet_WithSection(t *testing.T) {
 
 func TestConfigSet_Success(t *testing.T) {
 	rec := piholeHandler(map[string]any{
+		"GET /config": detailedConfig(),
 		"PATCH /config": map[string]any{
 			"config": map[string]any{"dns": map[string]any{"blocking": map[string]any{"active": false}}},
 		},
@@ -189,6 +190,7 @@ func TestConfigSet_InvalidJSON(t *testing.T) {
 // so the assertions below read the wire rather than the canned reply.
 func configSetRecorder() *recorder {
 	return piholeHandler(map[string]any{
+		"GET /config":   detailedConfig(),
 		"PATCH /config": map[string]any{"config": map[string]any{}},
 	})
 }
@@ -331,6 +333,8 @@ func TestConfigAddRemoveValue_ReservedCharactersAreEscaped(t *testing.T) {
 
 func TestConfigAddValue_Success(t *testing.T) {
 	rec := piholeHandler(map[string]any{
+		"GET /config/dns/upstreams": restartFlag("dns.upstreams", true),
+		"/info/ftl":                 ftlUp,
 		"/config/dns/upstreams/1.1.1.1": map[string]any{
 			"config": map[string]any{
 				"upstreams": []any{"1.1.1.1"},
@@ -391,6 +395,8 @@ func TestConfigAddValue_RestartFalseIsSentAsQuery(t *testing.T) {
 
 func TestConfigRemoveValue_Success(t *testing.T) {
 	rec := piholeHandler(map[string]any{
+		"GET /config/dns/upstreams":     restartFlag("dns.upstreams", true),
+		"/info/ftl":                     ftlUp,
 		"/config/dns/upstreams/1.1.1.1": map[string]any{},
 	})
 	c := newTestClient(t, rec)
@@ -506,6 +512,7 @@ func TestConfigAddRemoveValue_EscapesAPlusInTheValue(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := piholeHandler(map[string]any{
+				"GET /config/dns/hosts":                restartFlag("dns.hosts", false),
 				"/config/dns/hosts/10.0.0.1+alias.lan": map[string]any{},
 			})
 			c := newTestClient(t, rec)
@@ -583,7 +590,9 @@ func TestConfigGet_EscapesTheSection(t *testing.T) {
 // config key can only ever be the envelope, at any depth.
 func TestConfigSet_DoublyWrappedPayloadIsNotSentWrapped(t *testing.T) {
 	rec := piholeHandler(map[string]any{
-		"PATCH /config": map[string]any{"config": map[string]any{}},
+		"GET /config":   detailedConfig(),
+		"PATCH /config": configAfter(10001),
+		"/info/ftl":     ftlUp,
 	})
 	c := newTestClient(t, rec)
 
@@ -737,7 +746,11 @@ func TestConfigGetValue_SectionAboveACredentialIsFiltered(t *testing.T) {
 // the admin password's hash as a side effect. The reply now names only the
 // keys the caller set, so nothing else from FTL's answer reaches it.
 func TestConfigSet_ResponseWithholdsPasswordHashes(t *testing.T) {
-	c := newTestClient(t, piholeHandler(map[string]any{"PATCH /config": webserverAPIConfig()}))
+	c := newTestClient(t, piholeHandler(map[string]any{
+		"GET /config":   detailedConfig(),
+		"PATCH /config": webserverAPIConfig(),
+		"/info/ftl":     ftlUp,
+	}))
 
 	text := callTool(t, configSetHandler, c, map[string]any{"config": `{"dns":{"cache":{"size":10001}}}`})
 
@@ -783,7 +796,7 @@ func TestConfigSet_RefusesPasswordHashWrites(t *testing.T) {
 // growing to cover the supported way to change the password, which is to send
 // the plain password and let Pi-hole hash it.
 func TestConfigSet_PasswordChangeIsStillAllowed(t *testing.T) {
-	rec := piholeHandler(map[string]any{"PATCH /config": webserverAPIConfig()})
+	rec := piholeHandler(map[string]any{"GET /config": detailedConfig(), "PATCH /config": webserverAPIConfig()})
 	c := newTestClient(t, rec)
 
 	callTool(t, configSetHandler, c, map[string]any{"config": `{"webserver":{"api":{"password":"new-password"}}}`})

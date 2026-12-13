@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,6 +46,66 @@ func openBackupStream(ctx context.Context, c *pihole.Client) (archive io.Reader,
 			"(HTTP %d, Content-Type %q), so nothing was saved", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 	return br, func() { _ = resp.Body.Close() }, nil
+}
+
+// backupConfigEntry is the entry every teleporter export holds. FTL fails the
+// export rather than leave its configuration out (src/zip/teleporter.c).
+const backupConfigEntry = "etc/pihole/pihole.toml"
+
+// saveBackup copies an export into out, closes it, and checks that what was
+// saved is an archive Pi-hole could import. On any failure the file is
+// removed and an error returned: a truncated or unreadable archive looks like
+// a backup until the day it is needed.
+//
+// The signature check in openBackupStream sees only the first four bytes. A
+// transfer cut short, or a body that merely began like an archive, used to be
+// reported as "Backup saved", and imports and syncs kept it as their rollback
+// point.
+func saveBackup(out *os.File, archive io.Reader) (int64, error) {
+	n, err := io.Copy(out, archive)
+	if closeErr := out.Close(); closeErr != nil && err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = checkBackupArchive(out.Name())
+	}
+	if err != nil {
+		_ = os.Remove(out.Name())
+		return 0, err
+	}
+	return n, nil
+}
+
+// checkBackupArchive opens a saved export as a zip archive and reads its
+// configuration entry back. The large databases are not read: the central
+// directory, which a cut-short transfer loses first, is at the end of the
+// file, and the configuration is small.
+func checkBackupArchive(path string) error {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return fmt.Errorf("the archive Pi-hole sent is not a complete zip file (%w); the transfer may have been cut short", err)
+	}
+	defer func() { _ = zr.Close() }()
+	for _, f := range zr.File {
+		if f.Name != backupConfigEntry {
+			continue
+		}
+		r, err := f.Open()
+		if err == nil {
+			// Reading to the end checks the entry's CRC. Bounded as the plan
+			// bounds it, so an archive cannot make this inflate without end.
+			_, err = io.CopyN(io.Discard, r, maxPlanTOML)
+			if errors.Is(err, io.EOF) {
+				err = nil
+			}
+			_ = r.Close()
+		}
+		if err != nil {
+			return fmt.Errorf("the archive Pi-hole sent is damaged: %s cannot be read (%w)", backupConfigEntry, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("the archive Pi-hole sent holds no %s, which every Pi-hole v6 backup contains", backupConfigEntry)
 }
 
 // RegisterTeleporter registers teleporter export and import tools.
@@ -102,15 +163,9 @@ func teleporterExportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return mcp.NewToolResultError(fmt.Sprintf("Failed to create the backup file, so nothing was saved: %v", err)), nil
 		}
 
-		n, err := io.Copy(out, archive)
-		if closeErr := out.Close(); closeErr != nil && err == nil {
-			err = closeErr
-		}
+		n, err := saveBackup(out, archive)
 		if err != nil {
-			// A truncated archive is worse than none: it looks like a backup
-			// until the day it is needed.
-			_ = os.Remove(out.Name())
-			return mcp.NewToolResultError(fmt.Sprintf("Failed to save backup, so the partial file was removed: %v", err)), nil
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to save the backup, so its file was removed: %v. Run the export again.", err)), nil
 		}
 
 		keep := "The file persists on disk; deleting it is your responsibility."

@@ -18,7 +18,7 @@ func TestTeleporterExport_Success(t *testing.T) {
 	h := piholeRawHandler(
 		nil,
 		map[string]string{
-			"/teleporter": "PK\x03\x04fakezipdata",
+			"/teleporter": exportArchive(t),
 		},
 	)
 	c := newTestClient(t, h)
@@ -51,7 +51,7 @@ func TestTeleporterExport_OutputPath(t *testing.T) {
 	h := piholeRawHandler(
 		nil,
 		map[string]string{
-			"/teleporter": "PK\x03\x04fakezipdata",
+			"/teleporter": exportArchive(t),
 		},
 	)
 	c := newTestClient(t, h)
@@ -65,7 +65,7 @@ func TestTeleporterExport_OutputPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the file the handler was told to write: %v", err)
 	}
-	if string(got) != "PK\x03\x04fakezipdata" {
+	if string(got) != exportArchive(t) {
 		t.Errorf("output_path file contents = %q, want the exported archive bytes", got)
 	}
 }
@@ -80,7 +80,7 @@ func TestTeleporterExport_OutputPathIsOwnerOnly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX permission bits do not apply on Windows")
 	}
-	h := piholeRawHandler(nil, map[string]string{"/teleporter": "PK\x03\x04fakezipdata"})
+	h := piholeRawHandler(nil, map[string]string{"/teleporter": exportArchive(t)})
 	c := newTestClient(t, h)
 
 	out := filepath.Join(t.TempDir(), "chosen.zip")
@@ -96,7 +96,7 @@ func TestTeleporterExport_OutputPathIsOwnerOnly(t *testing.T) {
 }
 
 func TestTeleporterExport_OutputPathMustBeAbsolute(t *testing.T) {
-	h := piholeRawHandler(nil, map[string]string{"/teleporter": "PK\x03\x04fakezipdata"})
+	h := piholeRawHandler(nil, map[string]string{"/teleporter": exportArchive(t)})
 	c := newTestClient(t, h)
 
 	msg := callToolExpectError(t, teleporterExportHandler, c, map[string]any{"output_path": "relative.zip"})

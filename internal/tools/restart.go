@@ -2,10 +2,12 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/hexamatic/pihole-mcp/internal/pihole"
+	"github.com/mark3labs/mcp-go/mcp"
 )
 
 // awaitRestartNote waits for FTL to come back after a write sent at sent that
@@ -23,15 +25,27 @@ func awaitRestartNote(ctx context.Context, c *pihole.Client, sent time.Time) str
 }
 
 // restartsFor reports whether a write to the dotted config element will make
-// FTL restart, when the caller has not passed restart=false. A failed lookup
-// counts as no restart: the write goes ahead as it always has, without the
-// wait.
-func restartsFor(ctx context.Context, c *pihole.Client, element string, restart bool) bool {
+// FTL restart, when the caller has not passed restart=false. A write that
+// restarts FTL must wait for it, so a caller sends nothing when this fails
+// (see restartLookupFailed). A failed lookup used to count as no restart: the
+// write went ahead and replied while FTL was still restarting, where the
+// caller's next request could be applied and lose its reply.
+func restartsFor(ctx context.Context, c *pihole.Client, element string, restart bool) (bool, error) {
 	if !restart {
-		return false
+		return false, nil
 	}
-	restarts, err := c.RestartsFTL(ctx, element)
-	return err == nil && restarts
+	return c.RestartsFTL(ctx, element)
+}
+
+// restartLookupFailed is the reply when restartsFor failed. Nothing was sent.
+func restartLookupFailed(element string, err error) *mcp.CallToolResult {
+	if errors.Is(err, pihole.ErrUnknownSetting) {
+		return mcp.NewToolResultError(fmt.Sprintf("Pi-hole has no setting %s, so nothing was changed. "+
+			"Check the spelling against pihole_config_get.", normaliseConfigPath(element)))
+	}
+	return mcp.NewToolResultError(withAdvice(toolErrorText(
+		"check whether this change restarts Pi-hole, so nothing was changed", err),
+		"Try again once Pi-hole is answering."))
 }
 
 // restartNoteIf is awaitRestartNote when waits is set, and "" otherwise.
