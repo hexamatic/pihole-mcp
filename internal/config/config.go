@@ -501,9 +501,11 @@ func RedactURL(raw string) string {
 	if i := strings.Index(raw, "://"); i >= 0 && i < at {
 		start = i + 3
 	}
-	if slash := strings.IndexAny(raw[start:], "/?#"); slash >= 0 && start+slash < at {
-		return raw // the @ is in the path or query, not the authority
-	}
+	// Everything up to the last @ is hidden, even when a / ? or # comes
+	// before it. A password may contain those characters unescaped, and then
+	// url.Parse either fails or reads part of the password as the host, so
+	// the only safe reading is the one that hides the most. A URL with an @
+	// in its path loses its host from the display, which costs nothing.
 	return raw[:start] + "xxxxx" + raw[at:]
 }
 

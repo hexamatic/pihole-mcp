@@ -8,6 +8,12 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+### Security
+
+- **A reverse-proxy password containing `/`, `?` or `#` could be printed in full.** `PIHOLE_URL` may carry credentials for a proxy in front of Pi-hole, and the server hides them wherever it prints the address. A password with one of those characters unescaped either stops the URL parsing or makes part of it read as the host, and in both cases the redaction added in v0.10.0 returned the address unchanged: into the configuration error at startup (which reaches the MCP client's log or `docker logs`) and into the `-check` report. Everything before the last `@` is now hidden whatever it contains.
+- **The documented release verification accepted signatures from any workflow in this repository.** The `cosign` commands in `SECURITY.md` matched the signing identity with a pattern that only required it to start with the repository's address, and the `gh attestation verify` commands checked only the repository. The release rehearsal produces genuine signatures on every release-configuration pull request, so "Verified OK" proved less than the text claimed. The commands now name the release workflow and the release tag exactly; the v0.10.0 checksums, images and archives all verify with them.
+- **A release could finish green with an image that had no build provenance.** When the release did not find exactly two images to attest, it printed an error and carried on, and the MCP Registry was then updated as for a complete release. The release now fails in that case, so someone looks before it is announced. `SECURITY.md` also no longer claims that backups are readable by their owner only on Windows, where a file takes the permissions of the folder it is written to.
+
 ## [v0.10.0] - 2026-11-02
 
 ### Highlights

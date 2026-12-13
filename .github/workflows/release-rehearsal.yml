@@ -32,9 +32,10 @@ name: Release Rehearsal
 #
 # Note that the cosign signature produced here is real and lands in the public
 # Rekor transparency log, attributed to this workflow's identity rather than
-# release.yml's. That is expected and harmless: nothing consumes it, and the
-# certificate identity regexp in SECURITY.md is scoped to the repository, not
-# to a single workflow file.
+# release.yml's. That is expected and harmless only because SECURITY.md pins
+# the exact identity, release.yml at the release tag: up to v0.10.0 it
+# documented a pattern scoped to the repository, which a rehearsal signature
+# also satisfied. Keep the documented identity exact.
 
 on:
   workflow_dispatch:

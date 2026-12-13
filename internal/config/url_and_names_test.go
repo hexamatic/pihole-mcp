@@ -7,11 +7,20 @@ import (
 
 func TestRedactURL_HidesCredentials(t *testing.T) {
 	for raw, want := range map[string]string{ //nolint:gosec // G101: made-up credentials, there to be redacted
-		"http://admin:s3cret@pi.hole":         "http://admin:xxxxx@pi.hole",
-		"https://admin@pi.hole:8443/admin":    "https://admin@pi.hole:8443/admin",
-		"admin:s3cret@pi.hole":                "xxxxx@pi.hole",
-		"http://pi.hole/path@not-credentials": "http://pi.hole/path@not-credentials",
-		"http://192.168.1.2":                  "http://192.168.1.2",
+		"http://admin:s3cret@pi.hole":      "http://admin:xxxxx@pi.hole",
+		"https://admin@pi.hole:8443/admin": "https://admin@pi.hole:8443/admin",
+		"admin:s3cret@pi.hole":             "xxxxx@pi.hole",
+		// An @ after a / is hidden too: "http://admin:123/ss@pi.hole" parses
+		// cleanly with "admin:123" as the host, so the two cannot be told
+		// apart, and hiding a host costs nothing next to printing a password.
+		"http://pi.hole/path@not-credentials": "http://xxxxx@not-credentials",
+		// Unescaped / ? # in the password: url.Parse fails or misreads the
+		// host, and every one of these used to come back whole.
+		"http://admin:pa?ss@pi.hole":  "http://xxxxx@pi.hole",
+		"http://admin:pa/ss@pi.hole":  "http://xxxxx@pi.hole",
+		"http://admin:pa#ss@pi.hole":  "http://xxxxx@pi.hole",
+		"http://admin:123/ss@pi.hole": "http://xxxxx@pi.hole",
+		"http://192.168.1.2":          "http://192.168.1.2",
 	} {
 		if got := RedactURL(raw); got != want {
 			t.Errorf("RedactURL(%q) = %q, want %q", raw, got, want)
@@ -27,6 +36,22 @@ func TestLoadInstance_ErrorsDoNotPrintThePassword(t *testing.T) {
 	_, err := loadInstance("PIHOLE", "primary")
 	if err == nil || strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("err = %v, want an error without the password", err)
+	}
+}
+
+func TestLoad_InvalidURLErrorDoesNotPrintThePassword(t *testing.T) {
+	// A reverse-proxy password with an unescaped / ? or # makes the URL fail
+	// to parse, and the configuration error quoted the URL whole, so the
+	// password reached the MCP client's log or `docker logs`.
+	for _, raw := range []string{"http://admin:pa?ss@pi.hole", "http://admin:pa/ss@pi.hole"} { //nolint:gosec // G101: made-up credentials, there to be redacted
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("PIHOLE_URL", raw)
+			t.Setenv("PIHOLE_PASSWORD", "x")
+			_, err := loadInstance("PIHOLE", "primary")
+			if err != nil && (strings.Contains(err.Error(), "pa?ss") || strings.Contains(err.Error(), "pa/ss")) {
+				t.Errorf("configuration error discloses the proxy password: %v", err)
+			}
+		})
 	}
 }
 

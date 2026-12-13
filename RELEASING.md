@@ -65,8 +65,10 @@ After the workflow completes:
 - The binary downloaded from the release archive prints the right version: `./pihole-mcp -version`.
 - Provenance resolves for both the archives and the images:
   ```sh
-  gh attestation verify pihole-mcp_X.Y.Z_linux_amd64.tar.gz --repo hexamatic/pihole-mcp
-  gh attestation verify oci://ghcr.io/hexamatic/pihole-mcp:X.Y.Z --repo hexamatic/pihole-mcp
+  W=hexamatic/pihole-mcp/.github/workflows/release.yml
+  gh attestation verify pihole-mcp_X.Y.Z_linux_amd64.tar.gz --repo hexamatic/pihole-mcp --signer-workflow "$W" --source-ref refs/tags/vX.Y.Z
+  gh attestation verify oci://ghcr.io/hexamatic/pihole-mcp:X.Y.Z --repo hexamatic/pihole-mcp --signer-workflow "$W" --source-ref refs/tags/vX.Y.Z
+  gh attestation verify oci://ghcr.io/hexamatic/pihole-mcp:X.Y.Z-slim --repo hexamatic/pihole-mcp --signer-workflow "$W" --source-ref refs/tags/vX.Y.Z
   ```
 - The release carries a `pihole-mcp_X.Y.Z_SHA256SUMS.intoto.jsonl` asset (Scorecard's Signed-Releases
   probe looks for that suffix and nothing else).
