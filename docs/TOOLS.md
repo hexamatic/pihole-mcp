@@ -1028,7 +1028,7 @@ Reconcile a target Pi-hole towards a source. Runs as a dry-run plan by default; 
 | `categories` | string | No | Comma-separated categories to compare. Default: all of groups, lists, domains, clients, local_dns, cname. Host-specific and secret config (DHCP, interfaces, passwords, TLS) is never synced. |
 | `confirm_token` | string | No | Token returned by a plan; required for mode=apply. |
 | `mode` | string | No | 'plan' (default, dry-run) or 'apply'. |
-| `prune` | boolean | No | Also delete target entries missing from the source (default false — add/update only). |
+| `prune` | boolean | No | Also delete target entries missing from the source (default false: add and update only). A group that rules, lists or clients kept on the target still belong to is never deleted: the sync refuses and names them. |
 | `snapshot` | boolean | No | Export a teleporter backup of the target before applying (default true). |
 | `source` | string | No | Source-of-truth instance name. Default: the first configured instance. |
 

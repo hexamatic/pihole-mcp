@@ -3,6 +3,8 @@ package pihole_test
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -316,6 +318,113 @@ func TestApplyPlan_CancelledPartwayStopsWriting(t *testing.T) {
 		if !strings.Contains(op.Err, "context canceled") {
 			t.Errorf("op %s %s (%s) error = %q, want it reported as cancelled", op.Action, op.Category, op.Item, op.Err)
 		}
+	}
+}
+
+func TestDiff_TokenKeepsSourceAndTargetApart(t *testing.T) {
+	// The token hashed the two names joined by "->", which an instance name
+	// may contain, so a token for one pair confirmed a sync between another.
+	a := &pihole.Diff{Source: "east", Target: "lab->west"}
+	b := &pihole.Diff{Source: "east->lab", Target: "west"}
+	if a.Token(true) == b.Token(true) {
+		t.Errorf("a token for east → lab->west also confirms east->lab → west (%s)", a.Token(true))
+	}
+}
+
+// targetWithGroupInUse gives the source and target FTL's Default group and
+// the target a group of its own, kids, that the client 192.168.1.50 on both
+// instances belongs to on the target.
+func targetWithGroupInUse(srcFake, tgtFake *piholefake.Fake) {
+	srcFake.AddGroup("Default", "", true)
+	tgtFake.AddGroup("Default", "", true)
+	tgtFake.AddGroup("kids", "child devices", true)
+	srcFake.AddClient("192.168.1.50", "laptop")
+	tgtFake.AddClient("192.168.1.50", "laptop")
+	tgtFake.SetClientGroups("192.168.1.50", "Default", "kids")
+}
+
+func TestApplyPlan_KeepsAGroupThatSurvivingEntriesStillUse(t *testing.T) {
+	// FTL deletes a group's memberships with the group, so pruning kids took
+	// the client out of it: a change the plan, which showed only the group,
+	// never mentioned. The client is outside the synced categories, so the
+	// plan could not have shown it either.
+	srcFake, tgtFake, src, tgt := newSyncPair(t)
+	targetWithGroupInUse(srcFake, tgtFake)
+
+	d, err := pihole.ComputeDiff(context.Background(), src, tgt, []pihole.SyncCategory{pihole.CategoryGroups})
+	if err != nil {
+		t.Fatalf("ComputeDiff: %v", err)
+	}
+	if steps := d.Plan(true); len(steps) != 1 || steps[0].Action != "delete" || steps[0].Item != "kids" {
+		t.Fatalf("setup: plan = %+v, want only the deletion of kids", steps)
+	}
+
+	res := pihole.ApplyPlan(context.Background(), tgt, d, true)
+
+	if got := tgtFake.ClientGroups("192.168.1.50"); !slices.Equal(got, []string{"Default", "kids"}) {
+		t.Errorf("client 192.168.1.50 is in %v after the sync, want [Default kids]: it left a group the plan only showed being deleted", got)
+	}
+	if tgtFake.GroupCount() != 2 {
+		t.Errorf("target groups = %d, want 2 (Default and kids): kids is still in use and must not be deleted", tgtFake.GroupCount())
+	}
+	if res.Applied != 0 || res.Failed != 1 || len(res.Ops) != 1 || !strings.Contains(res.Ops[0].Err, "client 192.168.1.50") {
+		t.Errorf("the refused step should fail and name the client that still uses kids, got %+v", res)
+	}
+}
+
+func TestApplyPlan_DeletesAGroupUsedOnlyByEntriesItAlsoDeletes(t *testing.T) {
+	// An entry the same plan deletes does not keep its group alive, unless
+	// its own delete fails: then it survives, and so must the group.
+	for _, tc := range []struct {
+		name       string
+		failDelete bool
+	}{
+		{"the entry is deleted first", false},
+		{"the entry's delete fails", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srcFake, tgtFake, src, _ := newSyncPair(t)
+			srcFake.AddGroup("Default", "", true)
+			tgtFake.AddGroup("Default", "", true)
+			tgtFake.AddGroup("stale", "", true)
+			srcFake.AddDomain("deny", "exact", "keep.example.com", "", true)
+			tgtFake.AddDomain("deny", "exact", "keep.example.com", "", true)
+			tgtFake.AddDomain("deny", "exact", "old.example.com", "", true)
+			tgtFake.SetDomainGroups("deny", "exact", "old.example.com", "stale")
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.failDelete && r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/domains/") {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"key":"bad_request","message":"refused"}}`))
+					return
+				}
+				tgtFake.Handler().ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			tgt := pihole.New(srv.URL, "test", pihole.WithName("secondary"), pihole.WithRetry(0, time.Second))
+
+			d, err := pihole.ComputeDiff(context.Background(), src, tgt,
+				[]pihole.SyncCategory{pihole.CategoryGroups, pihole.CategoryDomains})
+			if err != nil {
+				t.Fatalf("ComputeDiff: %v", err)
+			}
+			res := pihole.ApplyPlan(context.Background(), tgt, d, true)
+
+			wantGroups := 1 // Default
+			if tc.failDelete {
+				wantGroups = 2 // Default and stale
+			}
+			if got := tgtFake.GroupCount(); got != wantGroups {
+				t.Errorf("target groups = %d, want %d (ops: %+v)", got, wantGroups, res.Ops)
+			}
+			if tc.failDelete && (res.Failed != 2 || !strings.Contains(res.Ops[len(res.Ops)-1].Err, "old.example.com")) {
+				t.Errorf("the group delete should be refused, naming the rule that survived: %+v", res.Ops)
+			}
+			if !tc.failDelete && res.Failed != 0 {
+				t.Errorf("the rule went first, so nothing uses stale: %+v", res.Ops)
+			}
+		})
 	}
 }
 
