@@ -101,7 +101,8 @@ func (e *SessionLimitError) Error() string {
 		"Pi-hole allows a limited number of concurrent API sessions (webserver.api.max_sessions, default 16) " +
 		"and every client that logs in — the web interface, PADD, other integrations — takes a seat. " +
 		"This server cannot list or end sessions itself until it can log in. To fix: raise " +
-		"webserver.api.max_sessions on the Pi-hole (`pihole-FTL --config webserver.api.max_sessions 32`), " +
+		"webserver.api.max_sessions above its current value on the Pi-hole (for example " +
+		"`pihole-FTL --config webserver.api.max_sessions 32` if it is still at the default of 16), " +
 		"end idle sessions from a web interface that is already logged in (Settings > Web Interface / API, " +
 		"Currently active sessions), or wait for them to expire once webserver.session.timeout elapses " +
 		"(default 30 minutes)."

@@ -751,7 +751,7 @@ Pi-hole allows a limited number of concurrent API sessions (`webserver.api.max_s
 pihole-mcp releases its seat on shutdown, but a session left behind by a process that was killed rather than stopped will hold one until it expires. Three ways out, in order of preference:
 
 1. **Free a seat from somewhere already logged in.** A Pi-hole web interface tab that is still logged in can end idle sessions under Settings > Web Interface / API, "Currently active sessions". pihole-mcp cannot do this for you until it has a seat of its own; once it has one, `pihole_auth_sessions` and `pihole_auth_revoke_session` can tidy up the rest (with an application password on FTL v6.9 or later, only while `webserver.api.app_sudo` is on).
-2. **Raise the cap.** On a machine with a handful of integrations, 16 is low:
+2. **Raise the cap.** On a machine with a handful of integrations, 16 is low. Pick a number above the current value; from the default of 16, for example:
    ```bash
    pihole-FTL --config webserver.api.max_sessions 32
    ```

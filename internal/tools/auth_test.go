@@ -198,7 +198,10 @@ func TestAuthSessions_AppPasswordOnFTL69ExplainsAppSudo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newTestClient(t, piholeErrorServer(http.StatusForbidden, "forbidden", tc.message, tc.hint))
 			text := tc.call(c)
-			for _, want := range []string{"list or end API sessions", "webserver.api.app_sudo", "admin password", "Settings > Web Interface / API"} {
+			for _, want := range []string{
+				"list or end API sessions", "webserver.api.app_sudo", "admin password",
+				"Settings > Web Interface / API", "also lets it change settings", "PIHOLE_<n>_PASSWORD",
+			} {
 				if !strings.Contains(text, want) {
 					t.Errorf("reply should mention %q, got: %s", want, text)
 				}
