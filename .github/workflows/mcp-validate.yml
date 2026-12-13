@@ -55,6 +55,21 @@ jobs:
         with:
           persist-credentials: false
 
+      # This job validates with its own copy of publish-mcp.yml's verified
+      # download. A change to the publisher version or its certificate
+      # identity in one copy only would pass here and fail at the next tag,
+      # so the two copies must match line for line, comments aside.
+      - name: Publisher install matches publish-mcp.yml
+        run: |
+          block() {
+            awk '/uses: sigstore\/cosign-installer@/{on=1} on&&/^ *$/{n++; if(n==2){exit}} on{sub(/^ +/,""); print}' "$1" |
+              grep -v -e '^#' -e '^$'
+          }
+          if ! diff <(block .github/workflows/mcp-validate.yml) <(block .github/workflows/publish-mcp.yml); then
+            echo "::error::the cosign and mcp-publisher install steps differ between mcp-validate.yml and publish-mcp.yml; change both together"
+            exit 1
+          fi
+
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
           cosign-release: "v3.1.2"

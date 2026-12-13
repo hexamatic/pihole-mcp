@@ -153,8 +153,11 @@ on a tag, and this is the honest list:
 The image digest count is the one number that differs between the two: a real release publishes two
 multi-arch manifests and therefore two distinct digests, which is what `release.yml`'s attestation
 steps expect, while a snapshot yields one per platform. The rehearsal reports the count rather than
-asserting it, and `release.yml` annotates rather than fails if it is not two, so an unattested image
-never costs a release.
+asserting it. `release.yml` fails its run if the count is not two or either image attestation fails,
+after everything is published, so `publish-mcp.yml` does not list the release. Attesting the image
+afterwards by hand or from another workflow does not help: the verification commands above require
+`release.yml` at the release tag as the signer. Fix the cause and cut a new patch release instead,
+and note in the failed release's body that its images are unattested.
 
 ## Local dry-run
 

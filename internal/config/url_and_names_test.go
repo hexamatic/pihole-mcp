@@ -21,6 +21,11 @@ func TestRedactURL_HidesCredentials(t *testing.T) {
 		"http://admin:pa#ss@pi.hole":  "http://xxxxx@pi.hole",
 		"http://admin:123/ss@pi.hole": "http://xxxxx@pi.hole",
 		"http://192.168.1.2":          "http://192.168.1.2",
+		// With the scheme left off, a "://" inside the password is not a
+		// scheme, and keeping everything up to it printed part of it.
+		"admin:marble://trail@pi.hole": "xxxxx@pi.hole",
+		// Userinfo that parses, with another @ after the host.
+		"http://admin:a@b/c@pi.hole": "http://xxxxx@pi.hole",
 	} {
 		if got := RedactURL(raw); got != want {
 			t.Errorf("RedactURL(%q) = %q, want %q", raw, got, want)
@@ -52,6 +57,36 @@ func TestLoad_InvalidURLErrorDoesNotPrintThePassword(t *testing.T) {
 				t.Errorf("configuration error discloses the proxy password: %v", err)
 			}
 		})
+	}
+}
+
+func TestLoadInstance_RefusesAnAtAfterTheHost(t *testing.T) {
+	// "admin:123" is a valid host and port, so these parse, and the server
+	// would connect to a host called admin, then print the whole URL,
+	// password included, in the transport error.
+	for _, raw := range []string{"http://admin:123/ss@pi.hole", "http://admin:123?ss@pi.hole", "http://admin:a@b/c@pi.hole"} { //nolint:gosec // G101: made-up credentials, there to be redacted
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("PIHOLE_URL", raw)
+			t.Setenv("PIHOLE_PASSWORD", "x")
+			_, err := loadInstance("PIHOLE", "primary")
+			if err == nil {
+				t.Fatal("expected the URL to be refused")
+			}
+			if !strings.Contains(err.Error(), "percent-encode") {
+				t.Errorf("error should say how to fix it: %v", err)
+			}
+			for _, secret := range []string{"123/ss", "123?ss", "a@b/c"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("error discloses the password: %v", err)
+				}
+			}
+		})
+	}
+	// A password with an @ escaped is accepted.
+	t.Setenv("PIHOLE_URL", "http://admin:p%40ss@pi.hole")
+	t.Setenv("PIHOLE_PASSWORD", "x")
+	if _, err := loadInstance("PIHOLE", "primary"); err != nil {
+		t.Errorf("an escaped @ should be accepted: %v", err)
 	}
 }
 

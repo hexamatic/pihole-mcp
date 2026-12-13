@@ -210,7 +210,7 @@ jobs:
         run: |
           echo "image digests: ${COUNT:-none}; default attestation: ${DEFAULT:-not run}; slim attestation: ${SLIM:-not run}"
           if [ "$COUNT" != "2" ] || [ "$DEFAULT" != "success" ] || [ "$SLIM" != "success" ]; then
-            echo "::error::an image was published without build provenance; attest it by hand (actions/attest-build-provenance with push-to-registry) before announcing the release"
+            echo "::error::an image was published without build provenance. An attestation made by hand or by another workflow will not pass the verification in SECURITY.md, which requires release.yml at this tag, so fix the cause and cut a new patch release, and say in this release's notes that its images are unattested"
             exit 1
           fi
 

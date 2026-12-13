@@ -372,6 +372,14 @@ func loadInstance(prefix, name string) (InstanceConfig, error) {
 		if u.Host == "" {
 			return InstanceConfig{}, fmt.Errorf("%s_URL must include a host, for example http://192.168.1.2 (got %q)", prefix, RedactURL(rawURL))
 		}
+		// An @ after the host means a password with an unescaped / or ?
+		// ended the authority early: "http://admin:123/ss@pi.hole" parses
+		// as host admin:123, so the server would connect there, and the
+		// transport error would print the whole URL, password included.
+		if strings.Contains(rawURL, "@") && (u.User == nil || strings.ContainsAny(u.Path+u.RawQuery+u.Fragment, "@")) {
+			return InstanceConfig{}, fmt.Errorf("%s_URL has an @ after the host, so part of it would be read as the host (got %q). "+
+				"If a password in the URL contains / ? # or @, percent-encode them as %%2F %%3F %%23 %%40", prefix, RedactURL(rawURL))
+		}
 	case "":
 		return InstanceConfig{}, fmt.Errorf("%s_URL must start with http:// or https://, for example http://192.168.1.2 (got %q)", prefix, RedactURL(rawURL))
 	default:
@@ -488,18 +496,23 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 // the URL can be printed. Error messages, -check output and logs all print
 // the configured URL, and used to print the password with it.
 func RedactURL(raw string) string {
-	if u, err := url.Parse(raw); err == nil && u.User != nil {
+	if u, err := url.Parse(raw); err == nil && u.User != nil && !strings.Contains(u.Path+u.RawQuery+u.Fragment, "@") {
 		return u.Redacted()
 	}
-	// Unparseable, or parsed without seeing the userinfo (no scheme): hide
-	// anything before an @ in the authority all the same.
+	// Unparseable, parsed without seeing the userinfo (no scheme), or with an
+	// @ after the host: hide everything before the last @ all the same.
 	at := strings.LastIndex(raw, "@")
 	if at < 0 {
 		return raw
 	}
+	// Keep the scheme only when it is http or https at the very start. With
+	// the scheme left off, "admin:pass://word@pi.hole" has a "://" inside
+	// the password, and keeping everything up to it would print "pass".
 	start := 0
-	if i := strings.Index(raw, "://"); i >= 0 && i < at {
-		start = i + 3
+	for _, scheme := range []string{"http://", "https://"} {
+		if len(raw) >= len(scheme) && strings.EqualFold(raw[:len(scheme)], scheme) && len(scheme) <= at {
+			start = len(scheme)
+		}
 	}
 	// Everything up to the last @ is hidden, even when a / ? or # comes
 	// before it. A password may contain those characters unescaped, and then
