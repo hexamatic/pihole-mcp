@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -84,7 +85,7 @@ func RegisterSync(s *server.MCPServer, r *pihole.Registry) {
 		mcp.WithString("categories", mcp.Description(syncCategoriesDesc)),
 		mcp.WithString("mode", mcp.Description("'plan' (default, dry-run) or 'apply'."), mcp.Enum("plan", "apply")),
 		mcp.WithString("confirm_token", mcp.Description("Token returned by a plan; required for mode=apply.")),
-		mcp.WithBoolean("prune", mcp.Description("Also delete target entries missing from the source (default false — add/update only).")),
+		mcp.WithBoolean("prune", mcp.Description("Also delete target entries missing from the source (default false: add and update only). A group that rules, lists or clients kept on the target still belong to is never deleted: the sync refuses and names them.")),
 		mcp.WithBoolean("snapshot", mcp.Description("Export a teleporter backup of the target before applying (default true).")),
 		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithIdempotentHintAnnotation(true),
@@ -166,7 +167,7 @@ func instanceDiffHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			Added:   added,
 			Changed: changed,
 			Removed: removed,
-			Plan:    diff.Plan(false),
+			Plan:    untrustedPlan(diff.Plan(false)),
 		}
 		for _, c := range diff.Counts() {
 			output.Categories = append(output.Categories, DiffCategoryOutput{
@@ -233,13 +234,34 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 				source.Name(), target.Name(), strings.Join(parts, ", "), source.Name(), target.Name())), nil
 		}
 
+		// FTL takes a deleted group's members out of it with it, so pruning a
+		// group that entries staying on the target still belong to changes
+		// them too, which no plan step shows. Refused in both modes.
+		if prune {
+			inUse, err := diff.GroupsInUse(ctx, target)
+			if err != nil {
+				return toolError("check which entries use the groups a prune would delete, so nothing was changed", err), nil
+			}
+			if len(inUse) > 0 {
+				return mcp.NewToolResultError(groupsInUseText(source.Name(), target.Name(), inUse)), nil
+			}
+		}
+
+		// pihole_lists_add refuses a file:// list on an FTL release that lets
+		// one read any file Pi-hole can read; a sync must not add one either.
+		if added := diff.FileListsWritten(); len(added) > 0 {
+			if res := refuseFileListSync(ctx, target, added, cats); res != nil {
+				return res, nil
+			}
+		}
+
 		output := InstanceSyncOutput{
 			Source: source.Name(),
 			Target: target.Name(),
 			Mode:   mode,
 			InSync: inSync,
 			Prune:  prune,
-			Plan:   diff.Plan(prune),
+			Plan:   untrustedPlan(diff.Plan(prune)),
 		}
 
 		if mode != "apply" {
@@ -283,12 +305,15 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		res := pihole.ApplyPlan(ctx, target, diff, prune)
 		output.Applied = res.Applied
 		output.Failed = res.Failed
-		output.Ops = res.Ops
+		output.Ops = untrustedOps(res.Ops)
 		output.Restarted = res.Restarted
-		output.RestartError = res.RestartError
+		output.RestartError = format.Untrusted(res.RestartError)
 		// Every step applied, so the target now matches. in_sync used to keep
 		// the value from before the apply and read false after a clean sync.
-		output.InSync = res.Failed == 0
+		// A CNAME change whose FTL restart failed is saved but may not be
+		// served, so it is not finished either.
+		unfinished := res.Failed > 0 || res.RestartError != ""
+		output.InSync = !unfinished
 
 		sendLog(ctx, mcp.LoggingLevelInfo, "sync", map[string]any{
 			"event": "instance_sync", "source": source.Name(), "target": target.Name(),
@@ -296,7 +321,16 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		})
 
 		var b strings.Builder
-		fmt.Fprintf(&b, "**Synced %s → %s.** %d applied, %d failed.\n", source.Name(), target.Name(), res.Applied, res.Failed)
+		switch {
+		case res.Failed > 0:
+			fmt.Fprintf(&b, "**Sync %s → %s did not finish.** %d applied, %d failed, so %s is only partly synced.\n",
+				source.Name(), target.Name(), res.Applied, res.Failed, target.Name())
+		case res.RestartError != "":
+			fmt.Fprintf(&b, "**Sync %s → %s did not finish.** %d applied, but the FTL restart the CNAME changes need did not complete, "+
+				"so %s may not be serving them yet.\n", source.Name(), target.Name(), res.Applied, target.Name())
+		default:
+			fmt.Fprintf(&b, "**Synced %s → %s.** %d applied, %d failed.\n", source.Name(), target.Name(), res.Applied, res.Failed)
+		}
 		if output.SnapshotPath != "" {
 			fmt.Fprintf(&b, "Target backup: %s\n", output.SnapshotPath)
 			if note := snapshotSizeNote(output.SnapshotPath); note != "" {
@@ -310,16 +344,102 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 		switch {
 		case res.RestartError != "":
-			fmt.Fprintf(&b, "FTL restart: %s. Check that %s is answering before making further changes.\n", res.RestartError, target.Name())
+			fmt.Fprintf(&b, "FTL restart: %s. Check that %s is answering before making further changes.\n", output.RestartError, target.Name())
 		case res.Restarted:
 			fmt.Fprintf(&b, "%s restarted once to apply the CNAME changes and is answering again.\n", target.Name())
 		}
+		if res.Failed > 0 {
+			b.WriteString("Fix what the failed steps say, then run the sync again with mode=plan to see what is left.")
+			if output.SnapshotPath != "" {
+				fmt.Fprintf(&b, " To put the target back as it was, import the backup with pihole_teleporter_import, "+
+					"file_path=%q and instance=%q; without instance it would go to the default instance.", output.SnapshotPath, target.Name())
+			}
+			b.WriteString("\n")
+		}
 		result := mcp.NewToolResultStructured(output, b.String())
-		// When nothing applied the call failed, but the per-step results
-		// still say why; an error result without them used to drop the ops.
-		result.IsError = res.Failed > 0 && res.Applied == 0
+		// Any failed step makes the call an error, with the per-step results
+		// and the backup kept in it. Only a sync where nothing applied used
+		// to be one, so a partly applied sync read as a success.
+		result.IsError = unfinished
 		return result, nil
 	}
+}
+
+// groupsInUseText refuses a pruning sync that would delete groups entries
+// staying on the target still belong to, naming them.
+func groupsInUseText(source, target string, inUse []pihole.GroupInUse) string {
+	const shown = 5
+	parts := make([]string, 0, len(inUse))
+	for _, g := range inUse {
+		users := make([]string, 0, min(len(g.Users), shown))
+		for _, u := range g.Users[:min(len(g.Users), shown)] {
+			users = append(users, format.Untrusted(u))
+		}
+		names := strings.Join(users, ", ")
+		if more := len(g.Users) - shown; more > 0 {
+			names += fmt.Sprintf(" and %d more", more)
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s)", format.Untrusted(g.Group), names))
+	}
+	return fmt.Sprintf("Refusing to prune: these groups are only on %s, and rules, lists or clients that the sync keeps there "+
+		"still belong to them: %s. Pi-hole takes the entries out of a group when it deletes the group, which the plan "+
+		"cannot show. Nothing was changed. Take the entries out of the group on %s first (the groups parameter of "+
+		"pihole_clients_update, pihole_domains_update and pihole_lists_update), add the group to %s, or sync without prune.",
+		target, strings.Join(parts, "; "), target, source)
+}
+
+// refuseFileListSync refuses a sync that adds a file:// list to a target
+// whose FTL release lets one read any file, or whose release cannot be read.
+func refuseFileListSync(ctx context.Context, target *pihole.Client, added []string, cats []pihole.SyncCategory) *mcp.CallToolResult {
+	err := pihole.CheckFileLists(ctx, target)
+	if err == nil {
+		return nil
+	}
+	var unsafe *pihole.UnsafeFileListError
+	if !errors.As(err, &unsafe) {
+		return mcp.NewToolResultError(withAdvice(toolErrorText(
+			fmt.Sprintf("check %s's FTL version before adding a file:// list to it, so nothing was changed", target.Name()), err),
+			"Run the sync again once it answers, or sync without the lists category."))
+	}
+	lists := make([]string, 0, len(added))
+	for _, l := range added {
+		lists = append(lists, format.Untrusted(l))
+	}
+	advice := fmt.Sprintf("Update Pi-hole on %s, or add the list in its web interface.", target.Name())
+	var others []string
+	for _, c := range cats {
+		if c != pihole.CategoryLists {
+			others = append(others, string(c))
+		}
+	}
+	if len(others) > 0 {
+		advice = fmt.Sprintf("Update Pi-hole on %s, or sync without the lists category (categories=%s).", target.Name(), strings.Join(others, ","))
+	}
+	return mcp.NewToolResultError(fmt.Sprintf("Refusing to sync: the plan adds the file:// list %s to %s, which runs FTL %s. "+
+		"That release lets a local list read any file Pi-hole can read (GHSA-667h-gpmh-7gxc, fixed in FTL %s). Nothing was changed. %s",
+		strings.Join(lists, ", "), target.Name(), format.ValueOr(format.Untrusted(unsafe.Version), "of an unknown version"),
+		pihole.FileListsSafeFrom, advice))
+}
+
+// untrustedPlan and untrustedOps flatten the Pi-hole text in plan steps and
+// step results onto one line for structured output, as the text reply
+// already does. The diff keeps the raw values for its comparisons and writes.
+func untrustedPlan(steps []pihole.PlanStep) []pihole.PlanStep {
+	out := make([]pihole.PlanStep, len(steps))
+	for i, s := range steps {
+		s.Item, s.From, s.To = format.Untrusted(s.Item), format.Untrusted(s.From), format.Untrusted(s.To)
+		out[i] = s
+	}
+	return out
+}
+
+func untrustedOps(ops []pihole.OpResult) []pihole.OpResult {
+	out := make([]pihole.OpResult, len(ops))
+	for i, op := range ops {
+		op.Item, op.Err = format.Untrusted(op.Item), format.Untrusted(op.Err)
+		out[i] = op
+	}
+	return out
 }
 
 // writePlanStep renders one plan step, with the settings it changes where

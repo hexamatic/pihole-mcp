@@ -445,6 +445,9 @@ func (f *Fake) handleGroups(w http.ResponseWriter, r *http.Request, p []string) 
 			writeAPIError(w, http.StatusBadRequest, "bad_request", "name required")
 			return
 		}
+		if g, ok := f.groups[p[0]]; ok {
+			f.dropMembership(g.ID)
+		}
 		deleteOrNotFound(w, f.groups, p[0])
 	default:
 		http.NotFound(w, r)
@@ -551,6 +554,9 @@ func (f *Fake) handleBatchDelete(w http.ResponseWriter, r *http.Request, categor
 		case "lists":
 			delete(f.lists, listKey(str(it["type"]), item))
 		case "groups":
+			if g, ok := f.groups[item]; ok {
+				f.dropMembership(g.ID)
+			}
 			delete(f.groups, item)
 		case "clients":
 			delete(f.clients, item)
@@ -852,6 +858,78 @@ func (f *Fake) AddSession(id int, remoteAddr, userAgent string, current bool) {
 		UserAgent:      userAgent,
 		CurrentSession: current,
 	})
+}
+
+// SetClientGroups puts a seeded client in the named groups, which must
+// already exist. FTL stores membership by group id, as this does.
+func (f *Fake) SetClientGroups(client string, groups ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := f.clients[client]
+	c.Groups = f.groupIDs(groups)
+	f.clients[client] = c
+}
+
+// SetDomainGroups puts a seeded domain rule in the named groups.
+func (f *Fake) SetDomainGroups(typ, kind, domain string, groups ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d := f.domains[domainKey(typ, kind, domain)]
+	d.Groups = f.groupIDs(groups)
+	f.domains[domainKey(typ, kind, domain)] = d
+}
+
+// SetListGroups puts a seeded list in the named groups.
+func (f *Fake) SetListGroups(typ, address string, groups ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	l := f.lists[listKey(typ, address)]
+	l.Groups = f.groupIDs(groups)
+	f.lists[listKey(typ, address)] = l
+}
+
+// ClientGroups returns the names of the groups a client belongs to, sorted.
+func (f *Fake) ClientGroups(client string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, id := range f.clients[client].Groups {
+		for _, g := range f.groups {
+			if g.ID == id {
+				out = append(out, g.Name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (f *Fake) groupIDs(names []string) []int {
+	ids := make([]int, 0, len(names))
+	for _, n := range names {
+		ids = append(ids, f.groups[n].ID)
+	}
+	return ids
+}
+
+// dropMembership takes a deleted group out of every rule, list and client,
+// as FTL's gravity database does: deleting a group clears it from
+// domainlist_by_group, adlist_by_group and client_by_group. Verified against
+// FTL v6.9 on 13 December 2026: a client in groups [0,1] read back as [0]
+// after DELETE /api/groups of group 1, and a rule in [1] as [].
+func (f *Fake) dropMembership(id int) {
+	for k, d := range f.domains {
+		d.Groups = slices.DeleteFunc(d.Groups, func(g int) bool { return g == id })
+		f.domains[k] = d
+	}
+	for k, l := range f.lists {
+		l.Groups = slices.DeleteFunc(l.Groups, func(g int) bool { return g == id })
+		f.lists[k] = l
+	}
+	for k, c := range f.clients {
+		c.Groups = slices.DeleteFunc(c.Groups, func(g int) bool { return g == id })
+		f.clients[k] = c
+	}
 }
 
 // SetHosts seeds the dns.hosts local DNS records.

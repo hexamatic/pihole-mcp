@@ -5,6 +5,7 @@ package pihole
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,4 +111,85 @@ func containsMarker(steps []PlanStep, marker string) bool {
 		}
 	}
 	return false
+}
+
+// TestIntegrationMulti_PruneKeepsAGroupStillInUse puts a client on the
+// secondary in a group only the secondary has, and checks that a pruning
+// sync of groups names the client and leaves the group and the membership in
+// place. FTL removes a deleted group's memberships with it, which is what
+// the refusal guards against. It removes the client and group afterwards.
+func TestIntegrationMulti_PruneKeepsAGroupStillInUse(t *testing.T) {
+	reg := multiRegistry(t)
+	defer reg.Close()
+	ctx := context.Background()
+
+	source := reg.Default()
+	target, err := reg.Get("secondary")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const group, client = "sync-it-in-use", "10.99.99.98"
+	defer func() {
+		_ = target.Delete(ctx, "/clients/"+client)
+		_ = target.Delete(ctx, "/groups/"+group)
+	}()
+	var created GroupsResponse
+	if err := target.Post(ctx, "/groups", map[string]any{"name": group, "enabled": true}, &created); err != nil || len(created.Groups) != 1 {
+		t.Fatalf("seed group: %v (%+v)", err, created)
+	}
+	id := created.Groups[0].ID
+	if err := target.Post(ctx, "/clients", map[string]any{"client": client, "groups": []int{0, id}}, nil); err != nil {
+		t.Fatalf("seed client: %v", err)
+	}
+
+	diff, err := ComputeDiff(ctx, source, target, []SyncCategory{CategoryGroups})
+	if err != nil {
+		t.Fatalf("compute diff: %v", err)
+	}
+	inUse, err := diff.GroupsInUse(ctx, target)
+	if err != nil {
+		t.Fatalf("groups in use: %v", err)
+	}
+	var named bool
+	for _, g := range inUse {
+		named = named || (g.Group == group && slices.Contains(g.Users, "client "+client))
+	}
+	if !named {
+		t.Fatalf("a prune should report %s as still used by client %s, got %+v", group, client, inUse)
+	}
+
+	// Apply only when deleting the seeded group is the whole plan, so the
+	// test changes nothing else on the secondary.
+	if steps := diff.Plan(true); len(steps) != 1 || steps[0].Item != group {
+		t.Skipf("the secondary has other groups the primary lacks, so a pruning apply would change them: %+v", steps)
+	}
+	res := ApplyPlan(ctx, target, diff, true)
+	if res.Failed != 1 || res.Applied != 0 {
+		t.Errorf("the group delete should be refused, got %+v", res)
+	}
+	var clients ClientsResponse
+	if err := target.Get(ctx, "/clients/"+client, &clients); err != nil || len(clients.Clients) != 1 {
+		t.Fatalf("read the client back: %v (%+v)", err, clients)
+	}
+	if !slices.Contains(clients.Clients[0].Groups, id) {
+		t.Errorf("client %s left %s: groups %v", client, group, clients.Clients[0].Groups)
+	}
+}
+
+// TestIntegrationMulti_FileListsAllowedOnAFixedRelease checks the file://
+// list guard reads the real version reply: both dev Pi-holes run a release
+// that restricts file:// lists.
+func TestIntegrationMulti_FileListsAllowedOnAFixedRelease(t *testing.T) {
+	reg := multiRegistry(t)
+	defer reg.Close()
+	for _, name := range reg.Names() {
+		c, err := reg.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckFileLists(context.Background(), c); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
