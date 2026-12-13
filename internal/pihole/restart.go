@@ -53,6 +53,10 @@ func WithRestartWait(d time.Duration) Option {
 	}
 }
 
+// ErrUnknownSetting is wrapped by RestartsFTL when FTL has no setting at the
+// element. FTL answers such a read with 200 and an empty configuration.
+var ErrUnknownSetting = errors.New("no such setting")
+
 // RestartsFTL reports whether a change to the dotted config element makes FTL
 // restart, from the flags FTL publishes for it at
 // GET /config/<element>?detailed=true.
@@ -69,7 +73,7 @@ func (c *Client) RestartsFTL(ctx context.Context, element string) (bool, error) 
 	}
 	node, ok := DetailedConfigItem(resp.Config, element)
 	if !ok {
-		return false, fmt.Errorf("pi-hole has no config item %q", element)
+		return false, fmt.Errorf("pi-hole has no config item %q: %w", element, ErrUnknownSetting)
 	}
 	return node.RestartsFTL, nil
 }

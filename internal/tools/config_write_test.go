@@ -28,6 +28,22 @@ func detailedConfig() map[string]any {
 	}}
 }
 
+// restartFlag is a GET /config/<element>?detailed=true reply for one setting.
+// The array write tools read it first to learn whether the change makes FTL
+// restart, and send nothing when they cannot.
+func restartFlag(element string, restarts bool) map[string]any {
+	parts := strings.Split(element, ".")
+	var node any = map[string]any{"value": []any{}, "flags": map[string]any{"restart_dnsmasq": restarts}}
+	for i := len(parts) - 1; i >= 0; i-- {
+		node = map[string]any{parts[i]: node}
+	}
+	return map[string]any{"config": node}
+}
+
+// ftlUp answers the uptime probe a write makes while it waits for a restart,
+// as a process that has only just started.
+var ftlUp = map[string]any{"ftl": map[string]any{"uptime": 0}}
+
 // configAfter is the configuration FTL returns from the PATCH.
 func configAfter(cacheSize float64) map[string]any {
 	return map[string]any{"config": map[string]any{
@@ -85,6 +101,70 @@ func TestConfigSet_UnknownKeyIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 		t.Errorf("error should name the unknown key and say nothing changed, got:\n%s", text)
 	}
 	rec.AssertNone(t, "PATCH", "")
+}
+
+func TestConfigSet_FailedValidationReadSendsNothing(t *testing.T) {
+	// The read before the write is what refuses a misspelt key and says
+	// whether FTL restarts. When it failed, the PATCH went out unchecked
+	// anyway, the misspelt key was skipped by FTL, and the reply said
+	// "Config updated". The fake has no GET /config route, so the read fails.
+	rec := piholeHandler(map[string]any{
+		"PATCH /config": configAfter(20000),
+	})
+
+	text := callToolExpectError(t, configSetHandler, newTestClient(t, rec), map[string]any{
+		"config": `{"dns":{"cache":{"size":20000},"blockng":{"active":true}}}`,
+	})
+	if !strings.Contains(text, "nothing was changed") || !strings.Contains(text, "Try again") {
+		t.Errorf("error should say nothing changed and to retry, got:\n%s", text)
+	}
+	rec.Only(t, "GET", "/config").AssertQuery(t, "detailed", "true")
+	rec.AssertNone(t, "PATCH", "")
+}
+
+func TestConfigAddValue_FailedRestartLookupSendsNothing(t *testing.T) {
+	// Whether the write makes FTL restart is read before it. A failed read
+	// used to count as "no restart": the write went ahead and replied before
+	// FTL had come back, so the next call could land in the restart window.
+	rec := piholeHandler(map[string]any{
+		"PUT /config/dns/upstreams/1.1.1.1": map[string]any{},
+	})
+
+	text := callToolExpectError(t, configAddValueHandler, newTestClient(t, rec), map[string]any{
+		"element": "dns.upstreams", "value": "1.1.1.1",
+	})
+	if !strings.Contains(text, "nothing was changed") {
+		t.Errorf("error should say nothing changed, got:\n%s", text)
+	}
+	rec.AssertNone(t, "PUT", "")
+}
+
+func TestConfigRemoveValue_FailedRestartLookupSendsNothing(t *testing.T) {
+	rec := piholeHandler(map[string]any{
+		"DELETE /config/dns/upstreams/1.1.1.1": map[string]any{},
+	})
+
+	text := callToolExpectError(t, configRemoveValueHandler, newTestClient(t, rec), map[string]any{
+		"element": "dns.upstreams", "value": "1.1.1.1",
+	})
+	if !strings.Contains(text, "nothing was changed") {
+		t.Errorf("error should say nothing changed, got:\n%s", text)
+	}
+	rec.AssertNone(t, "DELETE", "")
+}
+
+func TestConfigAddValue_RestartFalseNeedsNoLookup(t *testing.T) {
+	// With restart=false nothing waits, so the lookup is not made and cannot
+	// stop the write.
+	rec := piholeHandler(map[string]any{
+		"PUT /config/dns/upstreams/1.1.1.1": map[string]any{},
+	})
+
+	callTool(t, configAddValueHandler, newTestClient(t, rec), map[string]any{
+		"element": "dns.upstreams", "value": "1.1.1.1", "restart": false,
+	})
+	rec.AssertNone(t, "GET", "")
+	rec.Only(t, "PUT", "/config/dns/upstreams/1.1.1.1").AssertQuery(t, "restart", "false")
 }
 
 func TestConfigSet_NothingChanged(t *testing.T) {

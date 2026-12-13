@@ -3,8 +3,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 
 	"github.com/hexamatic/pihole-mcp/internal/format"
@@ -301,6 +299,9 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		fmt.Fprintf(&b, "**Synced %s → %s.** %d applied, %d failed.\n", source.Name(), target.Name(), res.Applied, res.Failed)
 		if output.SnapshotPath != "" {
 			fmt.Fprintf(&b, "Target backup: %s\n", output.SnapshotPath)
+			if note := snapshotSizeNote(output.SnapshotPath); note != "" {
+				b.WriteString(note + "\n")
+			}
 		}
 		for _, op := range res.Ops {
 			if op.Err != "" {
@@ -351,12 +352,7 @@ func exportSnapshot(ctx context.Context, c *pihole.Client, keep ...string) (stri
 	if err != nil {
 		return "", err
 	}
-	_, err = io.Copy(tmp, archive)
-	if closeErr := tmp.Close(); closeErr != nil && err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
+	if _, err := saveBackup(tmp, archive); err != nil {
 		return "", err
 	}
 	return tmp.Name(), nil
