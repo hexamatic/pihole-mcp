@@ -49,6 +49,13 @@ func toolErrorText(action string, err error) string {
 			"this change. Check its current state with the matching list or get tool before trying again.", uncertainErr.Err)
 	case errors.As(err, &authErr):
 		msg += fmt.Sprintf(": %s. Check PIHOLE_PASSWORD or use an application password.", authErr.Message)
+	case errors.As(err, &forbiddenErr) && forbiddenErr.SessionsRestricted():
+		msg += fmt.Sprintf(": %s. PIHOLE_PASSWORD is a Pi-hole application password, and from FTL v6.9 Pi-hole "+
+			"lets an application password list or end API sessions only while webserver.api.app_sudo is true. "+
+			"Turn on webserver.api.app_sudo in the Pi-hole web interface (Settings > All Settings) or with "+
+			"`pihole-FTL --config webserver.api.app_sudo true` on the Pi-hole, or use the admin password "+
+			"instead. The web interface also lists and ends sessions (Settings > Web Interface / API).",
+			forbiddenErr.Message)
 	case errors.As(err, &forbiddenErr) && forbiddenErr.AppSudoRequired():
 		msg += fmt.Sprintf(": %s. PIHOLE_PASSWORD is a Pi-hole application password, and Pi-hole lets an "+
 			"application password read settings but not change them, export a backup or import one while "+
