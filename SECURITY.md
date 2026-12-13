@@ -82,7 +82,7 @@ To keep a category away from the client, leave its toolset out of `PIHOLE_TOOLSE
 
 ### Backups written to disk
 
-`pihole_teleporter_export` saves a Pi-hole backup archive to disk, and so does `pihole_instance_sync` just before it applies a change, unless it is called with `snapshot` set to false. Only the file's path and size reach the MCP client, but the archive holds the password hash, every DHCP lease and the long-term query database. Archives are created readable by their owner only, whether in the temp directory or at an `output_path` you choose. They are not deleted when written: files in the temp directory older than 24 hours are removed the next time either tool runs, and anything written to an `output_path` is yours to delete.
+`pihole_teleporter_export` saves a Pi-hole backup archive to disk, and so does `pihole_instance_sync` just before it applies a change, unless it is called with `snapshot` set to false. Only the file's path and size reach the MCP client, but the archive holds the password hash, every DHCP lease and the long-term query database. On Linux and macOS, archives are created readable by their owner only, wherever they are written. On Windows the file takes the permissions of the folder it is written to, whether that is an `output_path`, `PIHOLE_BACKUP_DIR` or the temp directory, so a backup in a folder others can read is readable by them too. The default temp directory is normally private to your account; make sure any other folder you point these at is. They are not deleted when written: files in the temp directory older than 24 hours are removed the next time either tool runs, and anything written to an `output_path` is yours to delete.
 
 ### Logs
 
@@ -98,15 +98,17 @@ Every release from v0.8.0 onwards ships with checksums, keyless [cosign](https:/
 sha256sum -c pihole-mcp_X.Y.Z_SHA256SUMS --ignore-missing
 ```
 
-**Checksum-file signature** (proves the checksums were produced by this repository's release workflow). The signature, certificate and inclusion proof all travel in a single Sigstore bundle, `pihole-mcp_X.Y.Z_SHA256SUMS.sigstore.json`:
+**Checksum-file signature** (proves the checksums were produced by this repository's release workflow, running for that release's tag). The signature, certificate and inclusion proof all travel in a single Sigstore bundle, `pihole-mcp_X.Y.Z_SHA256SUMS.sigstore.json`:
 
 ```bash
 cosign verify-blob \
   --bundle pihole-mcp_X.Y.Z_SHA256SUMS.sigstore.json \
-  --certificate-identity-regexp='^https://github\.com/hexamatic/pihole-mcp' \
+  --certificate-identity=https://github.com/hexamatic/pihole-mcp/.github/workflows/release.yml@refs/tags/vX.Y.Z \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   pihole-mcp_X.Y.Z_SHA256SUMS
 ```
+
+The identity is exact on purpose. Releases up to v0.10.0 documented a pattern that matched any workflow in the repository, and other workflows here can produce genuine signatures too (the release rehearsal signs on every release-configuration pull request), so the pattern proved less than it said. The exact identity names the release workflow and the tag.
 
 Requires cosign v3 or newer. On cosign v2, pass `--new-bundle-format` as well.
 
@@ -114,7 +116,7 @@ Requires cosign v3 or newer. On cosign v2, pass `--new-bundle-format` as well.
 
 ```bash
 cosign verify \
-  --certificate-identity-regexp='^https://github\.com/hexamatic/pihole-mcp' \
+  --certificate-identity=https://github.com/hexamatic/pihole-mcp/.github/workflows/release.yml@refs/tags/vX.Y.Z \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   ghcr.io/hexamatic/pihole-mcp:X.Y.Z
 ```
@@ -122,14 +124,19 @@ cosign verify \
 **Build provenance** (requires the [GitHub CLI](https://cli.github.com/)):
 
 ```bash
-gh attestation verify pihole-mcp_X.Y.Z_linux_amd64.tar.gz --repo hexamatic/pihole-mcp
+gh attestation verify pihole-mcp_X.Y.Z_linux_amd64.tar.gz --repo hexamatic/pihole-mcp \
+  --signer-workflow hexamatic/pihole-mcp/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z
 ```
+
+`--repo` alone accepts an attestation from any workflow in the repository; `--signer-workflow` and `--source-ref` pin it to the release workflow and the tag.
 
 From v0.9.0 the container images carry build provenance as well, pushed to the registry alongside the image so it resolves without a download:
 
 ```bash
-gh attestation verify oci://ghcr.io/hexamatic/pihole-mcp:X.Y.Z --repo hexamatic/pihole-mcp
-gh attestation verify oci://ghcr.io/hexamatic/pihole-mcp:X.Y.Z-slim --repo hexamatic/pihole-mcp
+gh attestation verify oci://ghcr.io/hexamatic/pihole-mcp:X.Y.Z --repo hexamatic/pihole-mcp \
+  --signer-workflow hexamatic/pihole-mcp/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z
+gh attestation verify oci://ghcr.io/hexamatic/pihole-mcp:X.Y.Z-slim --repo hexamatic/pihole-mcp \
+  --signer-workflow hexamatic/pihole-mcp/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z
 ```
 
 This is a different guarantee from the `cosign verify` above and worth running as well as, not instead of. The cosign signature proves the image was signed by this repository's release workflow; the attestation is a signed SLSA statement of *how* it was built, naming the workflow, the commit and the runner.

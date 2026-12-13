@@ -13,6 +13,8 @@
 package piholefake
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -744,11 +746,28 @@ func (f *Fake) handleStats(w http.ResponseWriter, r *http.Request, p []string) {
 	http.NotFound(w, r)
 }
 
+// teleporterArchive is a stand-in export: a real zip archive holding the
+// entries an FTL v6.9 export holds, with placeholder contents. Callers check
+// that a backup opens and carries etc/pihole/pihole.toml, so a few bytes that
+// only start like an archive are no longer enough.
+func teleporterArchive() []byte {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range []string{
+		"etc/pihole/pihole.toml", "etc/hosts", "etc/pihole/dhcp.leases", "etc/pihole/gravity.db", "etc/pihole/pihole-FTL.db",
+	} {
+		if w, err := zw.Create(name); err == nil {
+			_, _ = w.Write([]byte("fake " + name + "\n"))
+		}
+	}
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
 func (f *Fake) handleTeleporter(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		// A minimal stand-in archive; callers only persist and size it.
 		w.Header().Set("Content-Type", "application/zip")
-		_, _ = w.Write([]byte("PK\x03\x04fake-teleporter-archive"))
+		_, _ = w.Write(teleporterArchive())
 		return
 	}
 	if r.Method != http.MethodPost {

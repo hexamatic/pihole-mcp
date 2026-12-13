@@ -1,0 +1,43 @@
+{
+  "took": 0.000055551528930664062,
+  "version": {
+    "core": {
+      "local": {
+        "branch": "master",
+        "hash": "f7c0220e",
+        "version": "v6.6"
+      },
+      "remote": {
+        "hash": "f7c0220e",
+        "version": "v6.6"
+      }
+    },
+    "docker": {
+      "local": "2026.11.0",
+      "remote": "2026.11.0"
+    },
+    "ftl": {
+      "local": {
+        "branch": "master",
+        "date": "2026-11-11 18:30:30 +0000",
+        "hash": "2a0fcb74",
+        "version": "v6.9"
+      },
+      "remote": {
+        "hash": "2a0fcb74",
+        "version": "v6.9"
+      }
+    },
+    "web": {
+      "local": {
+        "branch": "master",
+        "hash": "fb699c4e",
+        "version": "v6.6.1"
+      },
+      "remote": {
+        "hash": "fb699c4e",
+        "version": "v6.6.1"
+      }
+    }
+  }
+}

@@ -202,7 +202,10 @@ func localDNSAddHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		record := addr.String() + " " + hostname
 		defer configLock(c, "dns."+hostsField)()
 		restart := req.GetBool("restart", true)
-		waits := restartsFor(ctx, c, "dns."+hostsField, restart)
+		waits, err := restartsFor(ctx, c, "dns."+hostsField, restart)
+		if err != nil {
+			return restartLookupFailed("dns."+hostsField, err), nil
+		}
 		sent := time.Now()
 		if err := c.Put(ctx, recordPath(hostsField, record, restart), nil, nil); err != nil {
 			return toolError("add local DNS record", err), nil
@@ -274,7 +277,10 @@ func localDNSDeleteHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			}
 		}
 		restart := req.GetBool("restart", true)
-		waits := restartsFor(ctx, c, "dns."+hostsField, restart)
+		waits, err := restartsFor(ctx, c, "dns."+hostsField, restart)
+		if err != nil {
+			return restartLookupFailed("dns."+hostsField, err), nil
+		}
 		if len(kept) == 0 {
 			sent := time.Now()
 			if err := c.Delete(ctx, recordPath(hostsField, match, restart)); err != nil {
@@ -355,16 +361,25 @@ func localCNAMEAddHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 
 		record := alias + "," + target
-		if ttl := req.GetInt("ttl", -1); ttl >= 0 {
-			if err := validateIntRange("ttl", ttl, 0, maxTTL); err != nil {
-				return mcp.NewToolResultError("Invalid " + err.Error()), nil
-			}
+		// GetInt truncated the TTL and dropped a negative one, so the record
+		// stored was not the one asked for.
+		ttl, given, err := wholeNumberArg(req, "ttl")
+		if err == nil && given {
+			err = validateIntRange("ttl", ttl, 0, maxTTL)
+		}
+		if err != nil {
+			return mcp.NewToolResultError("Invalid " + err.Error() + ". Nothing was added; omit ttl to use the Pi-hole default."), nil
+		}
+		if given {
 			record += "," + strconv.Itoa(ttl)
 		}
 
 		defer configLock(c, "dns."+cnamesField)()
 		restart := req.GetBool("restart", true)
-		waits := restartsFor(ctx, c, "dns."+cnamesField, restart)
+		waits, err := restartsFor(ctx, c, "dns."+cnamesField, restart)
+		if err != nil {
+			return restartLookupFailed("dns."+cnamesField, err), nil
+		}
 		sent := time.Now()
 		if err := c.Put(ctx, recordPath(cnamesField, record, restart), nil, nil); err != nil {
 			return toolError("add local CNAME record", err), nil
@@ -404,7 +419,10 @@ func localCNAMEDeleteHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 
 		restart := req.GetBool("restart", true)
-		waits := restartsFor(ctx, c, "dns."+cnamesField, restart)
+		waits, err := restartsFor(ctx, c, "dns."+cnamesField, restart)
+		if err != nil {
+			return restartLookupFailed("dns."+cnamesField, err), nil
+		}
 
 		// dnsmasq lets one record carry several aliases for a target
 		// ("a,b,target[,ttl]"). Only the requested alias goes; the rest stay.

@@ -1,0 +1,471 @@
+{
+  "cursor": 25,
+  "draw": 0,
+  "earliest_timestamp": 1797072818.7775452,
+  "earliest_timestamp_disk": 0,
+  "queries": [
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "this-domain-does-not-exist.invalid",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 25,
+      "list_id": null,
+      "reply": {
+        "time": 0.000066518783569335938,
+        "type": "NXDOMAIN"
+      },
+      "status": "CACHE",
+      "time": 1797159249.1803412,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "cloudflare.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 24,
+      "list_id": null,
+      "reply": {
+        "time": 0.050389289855957031,
+        "type": "IP"
+      },
+      "status": "FORWARDED",
+      "time": 1797159249.0824518,
+      "type": "AAAA",
+      "upstream": "8.8.8.8#53"
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "github.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 23,
+      "list_id": null,
+      "reply": {
+        "time": 0.02973175048828125,
+        "type": "NODATA"
+      },
+      "status": "FORWARDED",
+      "time": 1797159249.0046508,
+      "type": "AAAA",
+      "upstream": "8.8.8.8#53"
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "adservice.google.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 22,
+      "list_id": -3,
+      "reply": {
+        "time": 0.00007724761962890625,
+        "type": "IP"
+      },
+      "status": "GRAVITY",
+      "time": 1797159248.9584863,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "ads.yahoo.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 21,
+      "list_id": -3,
+      "reply": {
+        "time": 0.00007343292236328125,
+        "type": "IP"
+      },
+      "status": "GRAVITY",
+      "time": 1797159248.9068928,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "googleadservices.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 20,
+      "list_id": -3,
+      "reply": {
+        "time": 0.000055074691772460938,
+        "type": "IP"
+      },
+      "status": "GRAVITY",
+      "time": 1797159248.8629014,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "google-analytics.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 19,
+      "list_id": -3,
+      "reply": {
+        "time": 0.00001239776611328125,
+        "type": "IP"
+      },
+      "status": "GRAVITY",
+      "time": 1797159248.8175683,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "google-analytics.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 18,
+      "list_id": -3,
+      "reply": {
+        "time": 0.000068426132202148438,
+        "type": "IP"
+      },
+      "status": "GRAVITY",
+      "time": 1797159248.7692409,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "doubleclick.net",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 17,
+      "list_id": -3,
+      "reply": {
+        "time": 0.000006198883056640625,
+        "type": "IP"
+      },
+      "status": "GRAVITY",
+      "time": 1797159248.724298,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "doubleclick.net",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 16,
+      "list_id": -3,
+      "reply": {
+        "time": 0.0000069141387939453125,
+        "type": "IP"
+      },
+      "status": "GRAVITY",
+      "time": 1797159248.6771908,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "doubleclick.net",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 15,
+      "list_id": -3,
+      "reply": {
+        "time": 0.0000984668731689453,
+        "type": "IP"
+      },
+      "status": "GRAVITY",
+      "time": 1797159248.6263943,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "archlinux.org",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 14,
+      "list_id": null,
+      "reply": {
+        "time": 0.34795022010803223,
+        "type": "IP"
+      },
+      "status": "FORWARDED",
+      "time": 1797159248.2262886,
+      "type": "A",
+      "upstream": "8.8.8.8#53"
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "debian.org",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 13,
+      "list_id": null,
+      "reply": {
+        "time": 0.032140254974365234,
+        "type": "IP"
+      },
+      "status": "FORWARDED",
+      "time": 1797159248.1452363,
+      "type": "A",
+      "upstream": "8.8.8.8#53"
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "wikipedia.org",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 12,
+      "list_id": null,
+      "reply": {
+        "time": 0.000007152557373046875,
+        "type": "IP"
+      },
+      "status": "CACHE",
+      "time": 1797159248.097522,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "wikipedia.org",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 11,
+      "list_id": null,
+      "reply": {
+        "time": 0.033867835998535156,
+        "type": "IP"
+      },
+      "status": "FORWARDED",
+      "time": 1797159248.0136693,
+      "type": "A",
+      "upstream": "8.8.8.8#53"
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "google.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 10,
+      "list_id": null,
+      "reply": {
+        "time": 0.00001049041748046875,
+        "type": "IP"
+      },
+      "status": "CACHE",
+      "time": 1797159247.9654956,
+      "type": "A",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "8.8.8.8.in-addr.arpa",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 9,
+      "list_id": null,
+      "reply": {
+        "time": 0.0328662395477295,
+        "type": "DOMAIN"
+      },
+      "status": "FORWARDED",
+      "time": 1797159247.9253709,
+      "type": "PTR",
+      "upstream": "8.8.8.8#53"
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "1.0.0.127.in-addr.arpa",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 8,
+      "list_id": null,
+      "reply": {
+        "time": 0.000093698501586914062,
+        "type": "DOMAIN"
+      },
+      "status": "CACHE",
+      "time": 1797159247.9251356,
+      "type": "PTR",
+      "upstream": null
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "google.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 7,
+      "list_id": null,
+      "reply": {
+        "time": 0.0349133014678955,
+        "type": "IP"
+      },
+      "status": "FORWARDED",
+      "time": 1797159247.8811483,
+      "type": "A",
+      "upstream": "8.8.8.8#53"
+    },
+    {
+      "client": {
+        "ip": "127.0.0.1",
+        "name": "localhost"
+      },
+      "cname": null,
+      "dnssec": "UNKNOWN",
+      "domain": "cloudflare.com",
+      "ede": {
+        "code": -1,
+        "text": null
+      },
+      "id": 6,
+      "list_id": null,
+      "reply": {
+        "time": 0.00000786781311035156,
+        "type": "IP"
+      },
+      "status": "CACHE",
+      "time": 1797159247.8323767,
+      "type": "A",
+      "upstream": null
+    }
+  ],
+  "recordsFiltered": 26,
+  "recordsTotal": 26,
+  "took": 0.00039219856262207031
+}

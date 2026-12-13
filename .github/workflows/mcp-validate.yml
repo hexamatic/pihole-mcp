@@ -23,11 +23,13 @@ on:
   pull_request:
     paths:
       - "server.json"
+      - ".github/workflows/publish-mcp.yml"
       - ".github/workflows/mcp-validate.yml"
   push:
     branches: [main]
     paths:
       - "server.json"
+      - ".github/workflows/publish-mcp.yml"
       - ".github/workflows/mcp-validate.yml"
   # The registry is in preview and tightens rules without notice. A weekly run
   # means a newly enforced constraint surfaces on a quiet Monday rather than
@@ -53,7 +55,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      # This job validates with its own copy of publish-mcp.yml's verified
+      # download. A change to the publisher version or its certificate
+      # identity in one copy only would pass here and fail at the next tag,
+      # so the two steps must be identical once parsed: comments and blank
+      # lines do not count, every value does. yq is on GitHub's Ubuntu runners.
+      - name: Publisher install matches publish-mcp.yml
+        run: |
+          steps() {
+            yq -o=json -I=0 '[.jobs[].steps[] | select(.name == "Install mcp-publisher" or ((.uses // "") | test("^sigstore/cosign-installer@")))]' "$1"
+          }
+          mine=$(steps .github/workflows/mcp-validate.yml)
+          theirs=$(steps .github/workflows/publish-mcp.yml)
+          if [ "$(echo "$mine" | yq 'length')" != "2" ] || [ "$mine" != "$theirs" ]; then
+            echo "::error::the cosign and mcp-publisher install steps differ between mcp-validate.yml and publish-mcp.yml, or one is missing; change both together"
+            diff <(echo "$mine" | yq -P) <(echo "$theirs" | yq -P) || true
+            exit 1
+          fi
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: "v3.1.2"
 
@@ -61,7 +81,7 @@ jobs:
       # Keep the version and the certificate identity in step between the two.
       - name: Install mcp-publisher
         env:
-          MCP_PUBLISHER_VERSION: "1.8.0"
+          MCP_PUBLISHER_VERSION: "1.8.7"
         run: |
           base="https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}"
           curl -fsSL -o mcp-publisher.tar.gz "${base}/mcp-publisher_linux_amd64.tar.gz"

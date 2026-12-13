@@ -131,7 +131,7 @@ func TestInstance_DestructiveWritesOnlyTouchTheNamedInstance(t *testing.T) {
 		},
 		{
 			name:    "config_set",
-			routes:  map[string]any{"PATCH /config": map[string]any{"config": map[string]any{}}},
+			routes:  map[string]any{"GET /config": detailedConfig(), "PATCH /config": map[string]any{"config": map[string]any{}}},
 			handler: configSetHandler,
 			args:    map[string]any{"config": `{"dns":{"blocking":{"active":false}}}`},
 			method:  "PATCH", path: "/config",

@@ -216,7 +216,11 @@ func actionFlushLogsHandler(r *pihole.Registry) server.ToolHandlerFunc {
 
 		prog.report(1, 1, "Logs flushed")
 		sendLog(ctx, mcp.LoggingLevelNotice, "actions", map[string]any{"instance": c.Name(), "event": "logs_flushed"})
-		return mcp.NewToolResultText("**Logs flushed.** Last 24 hours purged from memory and database."), nil
+		// The reply used to say only the last 24 hours went, on every
+		// version, but before v6.8 FTL deletes the whole long-term database.
+		// It now covers both, as the tool description does.
+		return mcp.NewToolResultText("**Logs flushed.** Pi-hole deleted the last 24 hours of queries from memory and the " +
+			"long-term database. Before FTL v6.8, it deleted every query in the long-term database too."), nil
 	}
 }
 

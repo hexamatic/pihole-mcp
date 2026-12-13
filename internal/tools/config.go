@@ -300,29 +300,31 @@ func configSetHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 		defer c.LockSettings(settings...)()
 
-		// Read the current values and FTL's flags for them first. FTL skips
-		// any key it does not recognise and still answers 200 with the whole
-		// configuration, so without this a misspelt key was reported as
-		// "Config updated". The flags say which settings make FTL restart.
-		var before pihole.ConfigResponse
-		beforeErr := c.Get(ctx, "/config?detailed=true", &before)
-
 		if key := newlineIn(leaves); key != "" {
 			return mcp.NewToolResultError(fmt.Sprintf("Refusing to write %s: its value contains a line break, which no Pi-hole "+
 				"setting needs and which Pi-hole before v6.6 wrote into dnsmasq's configuration as a new option. Nothing was changed.",
 				normaliseConfigPath(key))), nil
 		}
-		var current map[string]any
-		if beforeErr == nil {
-			current = before.Config
+
+		// Read the current values and FTL's flags for them first. FTL skips
+		// any key it does not recognise and still answers 200 with the whole
+		// configuration, so without this a misspelt key was reported as
+		// "Config updated". The flags say which settings make FTL restart.
+		// Without the read none of that can be checked, so nothing is sent:
+		// the write used to go ahead unchecked and report success.
+		var before pihole.ConfigResponse
+		if err := c.Get(ctx, "/config?detailed=true", &before); err != nil {
+			return mcp.NewToolResultError(withAdvice(toolErrorText(
+				"read the current settings before writing, so nothing was changed", err),
+				"Try again once Pi-hole is answering.")), nil
 		}
-		if key, r, ok := riskyChange(leaves, current); ok {
+		if key, r, ok := riskyChange(leaves, before.Config); ok {
 			return refuseRiskySetting(key, r), nil
 		}
 		// FTL skips a key it does not know and applies the rest, so a request
 		// with one misspelt key changed the others and then reported an
 		// error, and a retry restarted FTL a second time. Refuse it whole.
-		if unknown := unknownSettings(current, leaves); len(unknown) > 0 {
+		if unknown := unknownSettings(before.Config, leaves); len(unknown) > 0 {
 			return mcp.NewToolResultError(fmt.Sprintf("Pi-hole has no setting %s, so nothing was changed. "+
 				"Check the spelling against pihole_config_get.", strings.Join(unknown, ", "))), nil
 		}
@@ -334,12 +336,6 @@ func configSetHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 
 		sendLog(ctx, mcp.LoggingLevelInfo, "config", map[string]any{"instance": c.Name(), "event": "config_updated"})
-
-		if beforeErr != nil {
-			return mcp.NewToolResultText(fmt.Sprintf("**Config updated.** Pi-hole accepted the change. This server could not "+
-				"read the settings beforehand (%v), so it cannot say which of them changed or whether Pi-hole recognised "+
-				"them all. Check with pihole_config_get_value.", format.Untrusted(beforeErr.Error()))), nil
-		}
 
 		report := compareConfigWrite(before.Config, result.Config, leaves)
 		var b strings.Builder
@@ -557,12 +553,8 @@ func compareConfigWrite(before, after map[string]any, leaves map[string]any) con
 }
 
 // unknownSettings lists, sorted, the requested keys that name no setting in
-// the detailed configuration read before a write. It lists none when that
-// read failed (before is nil), leaving the check to compareConfigWrite.
+// the detailed configuration read before a write.
 func unknownSettings(before map[string]any, leaves map[string]any) []string {
-	if before == nil {
-		return nil
-	}
 	var unknown []string
 	for k := range leaves {
 		if _, ok := pihole.DetailedConfigItem(before, k); !ok {
@@ -706,7 +698,10 @@ func configAddValueHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			path += "?restart=false"
 		}
 		defer configLock(c, element)()
-		waits := restartsFor(ctx, c, element, restart)
+		waits, err := restartsFor(ctx, c, element, restart)
+		if err != nil {
+			return restartLookupFailed(element, err), nil
+		}
 
 		sent := time.Now()
 		var result pihole.ConfigResponse
@@ -763,7 +758,10 @@ func configRemoveValueHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			path += "?restart=false"
 		}
 		defer configLock(c, element)()
-		waits := restartsFor(ctx, c, element, restart)
+		waits, err := restartsFor(ctx, c, element, restart)
+		if err != nil {
+			return restartLookupFailed(element, err), nil
+		}
 
 		sent := time.Now()
 		if err := c.Do(ctx, "DELETE", path, nil, nil); err != nil {

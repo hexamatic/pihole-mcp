@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,6 +46,87 @@ func openBackupStream(ctx context.Context, c *pihole.Client) (archive io.Reader,
 			"(HTTP %d, Content-Type %q), so nothing was saved", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 	return br, func() { _ = resp.Body.Close() }, nil
+}
+
+// backupConfigEntry is the entry every teleporter export holds. FTL fails the
+// export rather than leave its configuration out (src/zip/teleporter.c).
+const backupConfigEntry = "etc/pihole/pihole.toml"
+
+// saveBackup copies an export into out, closes it, and checks that what was
+// saved is an archive Pi-hole could import. On any failure the file is
+// removed and an error returned: a truncated or unreadable archive looks like
+// a backup until the day it is needed.
+//
+// The signature check in openBackupStream sees only the first four bytes. A
+// transfer cut short, or a body that merely began like an archive, used to be
+// reported as "Backup saved", and imports and syncs kept it as their rollback
+// point.
+func saveBackup(out *os.File, archive io.Reader) (int64, error) {
+	n, err := io.Copy(out, archive)
+	if err == nil {
+		// Checked through the open file, not by opening its path again,
+		// which could by now lead somewhere else.
+		err = checkBackupArchive(out, n)
+	}
+	if closeErr := out.Close(); closeErr != nil && err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(out.Name())
+		return 0, err
+	}
+	return n, nil
+}
+
+// maxBackupEntry bounds how far checkBackupArchive inflates one entry. Far
+// above any real gravity or query database; an entry that reaches it fails.
+const maxBackupEntry = 8 << 30 // 8 GiB
+
+// checkBackupArchive reads a saved export as a zip archive, every entry to its
+// end, which checks each one's CRC: a rollback point with a damaged gravity
+// database cannot restore the lists, rules, groups and clients it holds. It
+// must hold the configuration, which every Pi-hole v6 export does.
+func checkBackupArchive(r io.ReaderAt, size int64) error {
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return fmt.Errorf("the archive Pi-hole sent is not a complete zip file (%w); the transfer may have been cut short", err)
+	}
+	hasConfig := false
+	for _, f := range zr.File {
+		hasConfig = hasConfig || f.Name == backupConfigEntry
+		rc, err := f.Open()
+		if err == nil {
+			var n int64
+			n, err = io.CopyN(io.Discard, rc, maxBackupEntry)
+			switch {
+			case errors.Is(err, io.EOF):
+				err = nil
+			case err == nil && n == maxBackupEntry:
+				err = fmt.Errorf("it inflates to more than %d GiB", maxBackupEntry>>30)
+			}
+			_ = rc.Close()
+		}
+		if err != nil {
+			return fmt.Errorf("the archive Pi-hole sent is damaged: %s cannot be read (%w)", format.Untrusted(f.Name), err)
+		}
+	}
+	if !hasConfig {
+		return fmt.Errorf("the archive Pi-hole sent holds no %s, which every Pi-hole v6 backup contains", backupConfigEntry)
+	}
+	return nil
+}
+
+// snapshotSizeNote is the warning for a rollback backup larger than Pi-hole
+// accepts for an import (maxTeleporterFileSize), which pihole_teleporter_import
+// therefore cannot restore; "" otherwise.
+func snapshotSizeNote(path string) string {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() <= maxTeleporterFileSize {
+		return ""
+	}
+	return fmt.Sprintf("The backup is %.0f MiB, more than the %d MiB Pi-hole accepts for an import, so pihole_teleporter_import "+
+		"cannot restore it; restore it on the Pi-hole host with `pihole-FTL --teleporter <file>` instead.",
+		float64(info.Size())/(1<<20), maxTeleporterFileSize>>20)
 }
 
 // RegisterTeleporter registers teleporter export and import tools.
@@ -102,15 +184,9 @@ func teleporterExportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return mcp.NewToolResultError(fmt.Sprintf("Failed to create the backup file, so nothing was saved: %v", err)), nil
 		}
 
-		n, err := io.Copy(out, archive)
-		if closeErr := out.Close(); closeErr != nil && err == nil {
-			err = closeErr
-		}
+		n, err := saveBackup(out, archive)
 		if err != nil {
-			// A truncated archive is worse than none: it looks like a backup
-			// until the day it is needed.
-			_ = os.Remove(out.Name())
-			return mcp.NewToolResultError(fmt.Sprintf("Failed to save backup, so the partial file was removed: %v", err)), nil
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to save the backup, so its file was removed: %v. Run the export again.", err)), nil
 		}
 
 		keep := "The file persists on disk; deleting it is your responsibility."
@@ -131,6 +207,24 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		// Input schema validation is off, so the enum on mode is advice, and
+		// anything that was not exactly "plan" used to run a live import.
+		// Only a mode left out means apply. An explicit null is refused with
+		// the rest: this is the one tool here that replaces a Pi-hole's
+		// configuration, so it does not guess.
+		mode := "apply"
+		if v, given := req.GetArguments()["mode"]; given {
+			s, ok := v.(string)
+			if !ok {
+				s = argText(v)
+			}
+			if err := checkEnum("mode", s, []string{"apply", "plan"}); err != nil {
+				return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was imported. Use mode=plan to see "+
+					"what the archive holds, or leave mode out to import it.")), nil
+			}
+			mode = s
+		}
+
 		filePath, err := req.RequireString("file_path")
 		if err != nil {
 			return mcp.NewToolResultError("Parameter 'file_path' is required"), nil
@@ -159,7 +253,7 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			},
 		}
 
-		if req.GetString("mode", "apply") == "plan" {
+		if mode == "plan" {
 			return importPlan(archiveFile, archiveInfo, gravityArchivePath(ctx, c), importConfig, importGravity, importDHCP), nil
 		}
 
@@ -181,6 +275,9 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			text := toolErrorText("import backup", err)
 			if snapshot != "" {
 				text = withAdvice(text, "The configuration from before the import is backed up at "+snapshot+".")
+				if note := snapshotSizeNote(snapshot); note != "" {
+					text = withAdvice(text, note)
+				}
 			}
 			return mcp.NewToolResultError(text), nil
 		}
@@ -205,6 +302,9 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 		if snapshot != "" {
 			fmt.Fprintf(&b, "The configuration from before the import is backed up at %s; import it to roll back.\n", snapshot)
+			if note := snapshotSizeNote(snapshot); note != "" {
+				b.WriteString(note + "\n")
+			}
 		}
 		// FTL always restarts after an import (src/api/teleporter.c).
 		b.WriteString(strings.TrimSpace(awaitRestartNote(ctx, c, sent)) + "\n")

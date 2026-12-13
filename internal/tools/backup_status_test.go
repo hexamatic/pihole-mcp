@@ -52,6 +52,195 @@ func TestTeleporterExport_NonZipReplyIsAnErrorAndWritesNothing(t *testing.T) {
 	}
 }
 
+// exportEntries are the entries of a teleporter export captured from FTL v6.9.
+var exportEntries = []string{
+	"etc/pihole/pihole.toml", "etc/hosts", "etc/pihole/dhcp.leases", "etc/pihole/gravity.db", "etc/pihole/pihole-FTL.db",
+}
+
+// archiveBytes builds a zip archive holding the named entries.
+func archiveBytes(t *testing.T, names ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range names {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("data for " + name))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// exportArchive is a teleporter export body with the entries FTL writes.
+func exportArchive(t *testing.T) string {
+	t.Helper()
+	return string(archiveBytes(t, exportEntries...))
+}
+
+// unreadableArchives are export replies that start like a zip archive but
+// could not be imported to roll anything back.
+func unreadableArchives(t *testing.T) map[string]string {
+	t.Helper()
+	whole := exportArchive(t)
+	return map[string]string{
+		// A transfer cut short loses the central directory at the end.
+		"truncated":   whole[:len(whole)/2],
+		"header only": "PK\x03\x04fakezipdata",
+		// FTL fails the export rather than leave out its configuration
+		// (src/zip/teleporter.c), so an archive without it is not one.
+		"no configuration": string(archiveBytes(t, "etc/hosts", "etc/pihole/gravity.db")),
+		// Only the configuration was read back, so a damaged gravity
+		// database passed, and the rollback could not restore the lists,
+		// rules, groups and clients it holds.
+		"damaged gravity database": damagedEntryArchive(t, "etc/pihole/gravity.db"),
+	}
+}
+
+// damagedEntryArchive is a whole export, stored uncompressed, with one byte
+// of the named entry's data changed, so only its CRC can tell.
+func damagedEntryArchive(t *testing.T, damaged string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range exportEntries {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("data for " + name))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body := buf.String()
+	data := "data for " + damaged
+	if strings.Count(body, data) != 1 {
+		t.Fatalf("cannot find the data of %s to damage it", damaged)
+	}
+	return strings.Replace(body, data, "DATA"+data[4:], 1)
+}
+
+func TestSnapshotSizeNote_WarnsOnlyWhenTooLargeToImport(t *testing.T) {
+	// Pi-hole refuses an import over 50 MiB, so a larger rollback backup
+	// cannot go back through pihole_teleporter_import.
+	dir := t.TempDir()
+	small, large := filepath.Join(dir, "small.zip"), filepath.Join(dir, "large.zip")
+	for path, size := range map[string]int64{small: 1 << 20, large: maxTeleporterFileSize + 1} {
+		f, err := os.Create(path) //nolint:gosec // built from t.TempDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(size); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	if note := snapshotSizeNote(small); note != "" {
+		t.Errorf("a 1 MiB backup needs no warning, got %q", note)
+	}
+	if note := snapshotSizeNote(large); !strings.Contains(note, "pihole-FTL --teleporter") || !strings.Contains(note, "50 MiB") {
+		t.Errorf("a backup over the import limit should say how to restore it, got %q", note)
+	}
+}
+
+func TestTeleporterExport_UnreadableArchiveIsAnErrorAndWritesNothing(t *testing.T) {
+	// Only the first four bytes were checked. A reply that began like an
+	// archive was saved as "Backup saved" whether or not it could be opened.
+	for name, body := range unreadableArchives(t) {
+		t.Run(name, func(t *testing.T) {
+			rec := piholeRawHandler(nil, map[string]string{"/teleporter": body})
+			out := filepath.Join(t.TempDir(), "backup.zip")
+
+			text := callToolExpectError(t, teleporterExportHandler, newTestClient(t, rec), map[string]any{"output_path": out})
+			if strings.Contains(text, "Backup saved") || !strings.Contains(text, "Run the export again") {
+				t.Errorf("error should say the backup failed and to retry, got: %s", text)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Errorf("an unreadable archive was left at output_path (stat err %v)", err)
+			}
+			rec.Only(t, "GET", "/teleporter")
+		})
+	}
+}
+
+func TestTeleporterImport_UnreadableSnapshotStopsTheImport(t *testing.T) {
+	// The rollback point is what makes an import safe to run. One that could
+	// not be opened was accepted all the same, and the import went ahead.
+	for name, body := range unreadableArchives(t) {
+		t.Run(name, func(t *testing.T) {
+			// The archive to import lives in the backup directory too, since
+			// an import reads only from there once one is set.
+			dir := withBackupDir(t)
+			backup := filepath.Join(dir, "import.zip")
+			if err := os.WriteFile(backup, archiveBytes(t, exportEntries...), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rec := piholeRawHandler(
+				map[string]any{
+					"POST /teleporter": map[string]any{"files": []any{"etc/pihole/pihole.toml"}, "took": 0.1},
+					"/info/ftl":        map[string]any{"ftl": map[string]any{"uptime": 0}},
+				},
+				map[string]string{"GET /teleporter": body},
+			)
+
+			text := callToolExpectError(t, teleporterImportHandler, newTestClient(t, rec), map[string]any{"file_path": backup})
+			if !strings.Contains(text, "nothing was imported") || !strings.Contains(text, "snapshot=false") {
+				t.Errorf("error should say nothing was imported and how to proceed, got: %s", text)
+			}
+			rec.AssertNone(t, "POST", "/teleporter")
+			if left, _ := os.ReadDir(dir); len(left) != 1 {
+				t.Errorf("the unreadable snapshot was left behind beside import.zip: %v", left)
+			}
+		})
+	}
+}
+
+func TestSync_UnreadableSnapshotChangesNothing(t *testing.T) {
+	src := piholefake.New()
+	t.Cleanup(src.Close)
+	tgt := piholefake.New()
+	t.Cleanup(tgt.Close)
+	seedSource(src)
+
+	// Half an archive, as a transfer cut short leaves it.
+	whole := exportArchive(t)
+	inner := tgt.Handler()
+	tgtSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/teleporter" {
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write([]byte(whole[:len(whole)/2]))
+			return
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	t.Cleanup(tgtSrv.Close)
+	reg := pihole.NewRegistry([]pihole.InstanceConfig{
+		{Name: "primary", URL: src.URL(), Password: "x"},
+		{Name: "secondary", URL: tgtSrv.URL, Password: "x"},
+	})
+	t.Cleanup(reg.Close)
+	dir := withBackupDir(t)
+
+	plan := syncOutput(t, reg, map[string]any{"target": "secondary"})
+	res := callRaw(t, instanceSyncHandler(reg), map[string]any{
+		"target": "secondary", "mode": "apply", "confirm_token": plan.ConfirmToken,
+	})
+	if !res.IsError || !strings.Contains(resultText(res), "nothing was changed") {
+		t.Fatalf("apply went ahead after an unreadable rollback snapshot: %s", resultText(res))
+	}
+	if tgt.DomainCount() != 0 || tgt.ListCount() != 0 || tgt.GroupCount() != 0 || len(tgt.Hosts()) != 0 {
+		t.Errorf("target was changed after an unreadable snapshot: domains=%d lists=%d groups=%d hosts=%v",
+			tgt.DomainCount(), tgt.ListCount(), tgt.GroupCount(), tgt.Hosts())
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("the unreadable snapshot was left behind: %v", left)
+	}
+}
+
 func TestTeleporterExport_AppPasswordRefusalExplainsAppSudo(t *testing.T) {
 	// FTL v6.8 refuses an export to an application-password session unless
 	// webserver.api.app_sudo is on, with this exact message and hint.
@@ -72,6 +261,7 @@ func TestTeleporterExport_LogsInAgainAfterAnExpiredSession(t *testing.T) {
 	// FTL forgets sessions when it restarts. The first export after that gets a
 	// 401, which used to be saved to disk as the backup.
 	var logins atomic.Int32
+	archive := exportArchive(t)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/auth" {
 			n := logins.Add(1)
@@ -84,7 +274,7 @@ func TestTeleporterExport_LogsInAgainAfterAnExpiredSession(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"key":"unauthorized","message":"Unauthorized"}}`))
 			return
 		}
-		_, _ = w.Write([]byte("PK\x03\x04archive"))
+		_, _ = w.Write([]byte(archive))
 	})
 	c := newTestClient(t, h)
 	out := filepath.Join(t.TempDir(), "backup.zip")
@@ -493,4 +683,34 @@ func TestTeleporterImport_NothingImportedStillNamesTheBackup(t *testing.T) {
 		t.Fatalf("expected the error to name the backup, got: %s", text)
 	}
 	_ = os.Remove(strings.TrimSuffix(after, "."))
+}
+
+func TestCheckBackupArchive_NamesADamagedEntryAsUntrustedText(t *testing.T) {
+	// An entry name comes from the network, and went into the error with
+	// its line breaks and text direction controls intact.
+	name := "etc/pihole/\u202egravity\n.db"
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, n := range []string{backupConfigEntry, name} {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: n, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("contents of the entry"))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Damage the second entry's data, so its CRC fails.
+	body := buf.Bytes()
+	i := bytes.LastIndex(body, []byte("contents of the entry"))
+	body[i] = 'C'
+
+	err := checkBackupArchive(bytes.NewReader(body), int64(len(body)))
+	if err == nil {
+		t.Fatal("expected the damaged entry to fail the check")
+	}
+	if strings.ContainsAny(err.Error(), "\u202e\n") {
+		t.Errorf("the error carries the entry name's control characters: %q", err.Error())
+	}
 }

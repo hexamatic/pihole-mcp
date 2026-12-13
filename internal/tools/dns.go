@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/hexamatic/pihole-mcp/internal/pihole"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -30,7 +31,8 @@ func RegisterDNS(s *server.MCPServer, r *pihole.Registry) {
 				mcp.Description("True to enable blocking, false to disable."),
 			),
 			mcp.WithNumber("timer",
-				mcp.Description("Seconds until Pi-hole switches to the opposite state. Omit for a permanent change."),
+				mcp.Description("Seconds until Pi-hole switches to the opposite state, 1 or more. Omit for a permanent change."),
+				mcp.Min(1),
 			),
 			mcp.WithDestructiveHintAnnotation(true),
 			// Not idempotent: FTL restarts the countdown on every call with a
@@ -80,8 +82,18 @@ func dnsSetBlockingHandler(r *pihole.Registry) server.ToolHandlerFunc {
 
 		body := pihole.BlockingRequest{Blocking: blocking}
 
-		timer := req.GetFloat("timer", 0)
-		if timer > 0 {
+		// FTL treats a timer of zero, a negative timer and one that is not a
+		// number as no timer, so passing one through, or dropping it as this
+		// used to, made a permanent change of a pause meant to end by itself.
+		// JSON null is how some clients leave an optional argument out.
+		var timer float64
+		if v, given := req.GetArguments()["timer"]; given && v != nil {
+			secs, err := req.RequireFloat("timer")
+			if err != nil || math.IsNaN(secs) || math.IsInf(secs, 0) || secs < 1 {
+				return mcp.NewToolResultError(fmt.Sprintf("Invalid timer %s: give the number of seconds, 1 or more, "+
+					"until Pi-hole switches back, or omit timer for a permanent change. Nothing was changed.", argText(v))), nil
+			}
+			timer = secs
 			body.Timer = &timer
 		}
 

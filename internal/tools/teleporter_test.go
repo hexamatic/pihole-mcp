@@ -3,6 +3,7 @@ package tools
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -18,7 +19,7 @@ func TestTeleporterExport_Success(t *testing.T) {
 	h := piholeRawHandler(
 		nil,
 		map[string]string{
-			"/teleporter": "PK\x03\x04fakezipdata",
+			"/teleporter": exportArchive(t),
 		},
 	)
 	c := newTestClient(t, h)
@@ -51,7 +52,7 @@ func TestTeleporterExport_OutputPath(t *testing.T) {
 	h := piholeRawHandler(
 		nil,
 		map[string]string{
-			"/teleporter": "PK\x03\x04fakezipdata",
+			"/teleporter": exportArchive(t),
 		},
 	)
 	c := newTestClient(t, h)
@@ -65,7 +66,7 @@ func TestTeleporterExport_OutputPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the file the handler was told to write: %v", err)
 	}
-	if string(got) != "PK\x03\x04fakezipdata" {
+	if string(got) != exportArchive(t) {
 		t.Errorf("output_path file contents = %q, want the exported archive bytes", got)
 	}
 }
@@ -80,7 +81,7 @@ func TestTeleporterExport_OutputPathIsOwnerOnly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX permission bits do not apply on Windows")
 	}
-	h := piholeRawHandler(nil, map[string]string{"/teleporter": "PK\x03\x04fakezipdata"})
+	h := piholeRawHandler(nil, map[string]string{"/teleporter": exportArchive(t)})
 	c := newTestClient(t, h)
 
 	out := filepath.Join(t.TempDir(), "chosen.zip")
@@ -96,7 +97,7 @@ func TestTeleporterExport_OutputPathIsOwnerOnly(t *testing.T) {
 }
 
 func TestTeleporterExport_OutputPathMustBeAbsolute(t *testing.T) {
-	h := piholeRawHandler(nil, map[string]string{"/teleporter": "PK\x03\x04fakezipdata"})
+	h := piholeRawHandler(nil, map[string]string{"/teleporter": exportArchive(t)})
 	c := newTestClient(t, h)
 
 	msg := callToolExpectError(t, teleporterExportHandler, c, map[string]any{"output_path": "relative.zip"})
@@ -266,6 +267,40 @@ func TestTeleporterImport_SendsTheBackupAsMultipart(t *testing.T) {
 		if gravity[table] != true {
 			t.Errorf("import options gravity.%s is %#v, want true (raw: %s)", table, gravity[table], opts[0])
 		}
+	}
+}
+
+// mode=plan is the only thing between a caller and a live import, and input
+// schema validation is off, so the enum in the schema is advice rather than a
+// check. Anything that was not exactly "plan" used to run the import: a typo,
+// a capital letter, or a boolean replaced the configuration the caller only
+// meant to inspect.
+func TestTeleporterImport_UnknownModeImportsNothing(t *testing.T) {
+	backup := filepath.Join(t.TempDir(), "backup.zip")
+	if err := os.WriteFile(backup, []byte("PK\x03\x04fakezipdata"), 0o600); err != nil {
+		t.Fatalf("writing test backup: %v", err)
+	}
+
+	for _, mode := range []any{"pland", "Plan", "", true, 1.0, nil} {
+		t.Run(fmt.Sprintf("%#v", mode), func(t *testing.T) {
+			h := piholeHandler(map[string]any{
+				"/teleporter": map[string]any{"processed": []any{"config", "gravity"}, "took": 0.1},
+				"/info/ftl":   map[string]any{"ftl": map[string]any{"uptime": 0}},
+			})
+			// snapshot=false takes the backup export out of the way, so the
+			// only thing that can stop the upload is the mode check.
+			text := callToolExpectError(t, teleporterImportHandler, newTestClient(t, h), map[string]any{
+				"file_path": backup, "mode": mode, "snapshot": false,
+			})
+			if !strings.Contains(text, "Nothing was imported") || !strings.Contains(text, "apply, plan") {
+				t.Errorf("expected the refusal to say nothing was imported and name the modes, got: %s", text)
+			}
+			h.AssertNone(t, "POST", "/teleporter")
+			// Not even a login: a refused call must cost nothing on the wire.
+			for _, sent := range h.AllRequests() {
+				t.Errorf("an unknown mode must not reach the API, but this request was sent: %s", sent.Describe())
+			}
+		})
 	}
 }
 
