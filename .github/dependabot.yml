@@ -65,13 +65,16 @@ updates:
   # unauthorized changes" while the file sat under .github.
   #
   # pihole-v6.7.yml is excluded on purpose: it is the deliberately old leg of
-  # the integration matrix and must not follow the current release.
+  # the integration matrix and must not follow the current release. The path
+  # is matched against the repository-relative path: the bare file name used
+  # until December 2026 matched nothing (the 7 December run logged
+  # "ci/compose/pihole-v6.7.yml" as a candidate and "Filtered from 2 to 2").
   - package-ecosystem: docker-compose
     directories:
       - "/"
       - "/ci/compose"
     exclude-paths:
-      - "pihole-v6.7.yml"
+      - "ci/compose/pihole-v6.7.yml"
     schedule:
       interval: weekly
     groups:

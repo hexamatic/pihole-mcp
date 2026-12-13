@@ -1,0 +1,12 @@
+{
+  "blocked_queries": 8,
+  "clients": [
+    {
+      "count": 26,
+      "ip": "127.0.0.1",
+      "name": "localhost"
+    }
+  ],
+  "took": 0.000060558319091796875,
+  "total_queries": 26
+}
