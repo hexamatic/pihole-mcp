@@ -66,8 +66,10 @@ func createBackupFile(outputPath, kind string) (*os.File, error) {
 		return nil, err
 	}
 	// O_EXCL refuses an existing file, and an existing symlink to one, so a
-	// backup can never replace a file that is already there.
-	const flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	// backup can never replace a file that is already there. Opened for
+	// reading too, so saveBackup can check what it wrote through the same
+	// file rather than by opening its path again.
+	const flags = os.O_RDWR | os.O_CREATE | os.O_EXCL
 	if dir == "" {
 		f, err := os.OpenFile(outputPath, flags, 0o600) //nolint:gosec // output_path is the caller's choice of a new file; see above
 		if os.IsExist(err) {

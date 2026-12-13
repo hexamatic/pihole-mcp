@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -255,13 +256,29 @@ func TestConfigSet_MissingParam(t *testing.T) {
 }
 
 func TestConfigSet_Error(t *testing.T) {
-	c := newTestClient(t, piholeErrorServer(400, "bad_request", "Invalid config", "Check JSON"))
+	// The read before the write succeeds, so the PATCH goes out, and the
+	// refusal is Pi-hole's answer to the write itself.
+	rec := piholeHandler(map[string]any{"GET /config": detailedConfig()})
+	patched := false
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.URL.Path == "/api/config" {
+			patched = true
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"key":"bad_request","message":"Invalid config","hint":"Check JSON"}}`))
+			return
+		}
+		rec.ServeHTTP(w, r)
+	}))
 
 	text := callToolExpectError(t, configSetHandler, c, map[string]any{
-		"config": `{"invalid": true}`,
+		"config": `{"dns":{"cache":{"size":20000}}}`,
 	})
-	if text == "" {
-		t.Error("expected error text, got empty string")
+	if !patched {
+		t.Fatal("the write was never sent, so this tested the read before it")
+	}
+	if !strings.Contains(text, "Invalid config") {
+		t.Errorf("expected Pi-hole's refusal in the error, got: %s", text)
 	}
 }
 

@@ -299,6 +299,9 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		fmt.Fprintf(&b, "**Synced %s → %s.** %d applied, %d failed.\n", source.Name(), target.Name(), res.Applied, res.Failed)
 		if output.SnapshotPath != "" {
 			fmt.Fprintf(&b, "Target backup: %s\n", output.SnapshotPath)
+			if note := snapshotSizeNote(output.SnapshotPath); note != "" {
+				b.WriteString(note + "\n")
+			}
 		}
 		for _, op := range res.Ops {
 			if op.Err != "" {

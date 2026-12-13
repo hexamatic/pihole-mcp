@@ -93,6 +93,57 @@ func unreadableArchives(t *testing.T) map[string]string {
 		// FTL fails the export rather than leave out its configuration
 		// (src/zip/teleporter.c), so an archive without it is not one.
 		"no configuration": string(archiveBytes(t, "etc/hosts", "etc/pihole/gravity.db")),
+		// Only the configuration was read back, so a damaged gravity
+		// database passed, and the rollback could not restore the lists,
+		// rules, groups and clients it holds.
+		"damaged gravity database": damagedEntryArchive(t, "etc/pihole/gravity.db"),
+	}
+}
+
+// damagedEntryArchive is a whole export, stored uncompressed, with one byte
+// of the named entry's data changed, so only its CRC can tell.
+func damagedEntryArchive(t *testing.T, damaged string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range exportEntries {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("data for " + name))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body := buf.String()
+	data := "data for " + damaged
+	if strings.Count(body, data) != 1 {
+		t.Fatalf("cannot find the data of %s to damage it", damaged)
+	}
+	return strings.Replace(body, data, "DATA"+data[4:], 1)
+}
+
+func TestSnapshotSizeNote_WarnsOnlyWhenTooLargeToImport(t *testing.T) {
+	// Pi-hole refuses an import over 50 MiB, so a larger rollback backup
+	// cannot go back through pihole_teleporter_import.
+	dir := t.TempDir()
+	small, large := filepath.Join(dir, "small.zip"), filepath.Join(dir, "large.zip")
+	for path, size := range map[string]int64{small: 1 << 20, large: maxTeleporterFileSize + 1} {
+		f, err := os.Create(path) //nolint:gosec // built from t.TempDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(size); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	if note := snapshotSizeNote(small); note != "" {
+		t.Errorf("a 1 MiB backup needs no warning, got %q", note)
+	}
+	if note := snapshotSizeNote(large); !strings.Contains(note, "pihole-FTL --teleporter") || !strings.Contains(note, "50 MiB") {
+		t.Errorf("a backup over the import limit should say how to restore it, got %q", note)
 	}
 }
 
