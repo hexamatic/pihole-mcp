@@ -8,6 +8,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+### Security
+
+- **The v0.10.0 binaries and images carry seven reachable Go standard library advisories.** They were built with go1.27.3, and GO-2026-6859 (`net/http`), GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 were disclosed after it shipped; all are fixed in go1.27.5, which this release is built with. `golang.org/x/net` moves to 0.65.0, because GO-2026-7051 and GO-2026-7052 are in its HTTP/2 and IDNA code as well, with `golang.org/x/sys` 0.51.0 and `golang.org/x/text` 0.45.0 alongside it. Every reachable advisory `govulncheck` reports against the previous build is cleared.
+
 ## [v0.10.0] - 2026-11-02
 
 ### Highlights
