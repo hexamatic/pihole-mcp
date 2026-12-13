@@ -985,7 +985,7 @@ Toolset: `sessions`
 
 *read-only*
 
-List active API sessions: remote address, user agent, and expiry. Useful for detecting unauthorised access.
+List active API sessions: remote address, user agent, and expiry. Useful for detecting unauthorised access. From FTL v6.9, an application password can list sessions only while webserver.api.app_sudo is on.
 
 _No parameters._
 
@@ -993,7 +993,7 @@ _No parameters._
 
 *destructive*
 
-Revoke an active API session by ID. Refuses to revoke the session this server is using.
+Revoke an active API session by ID. Refuses to revoke the session this server is using. From FTL v6.9, an application password can end sessions only while webserver.api.app_sudo is on.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

@@ -15,13 +15,13 @@ import (
 func RegisterAuth(s *server.MCPServer, r *pihole.Registry) {
 	addTool(s, r, mcp.NewTool("pihole_auth_sessions",
 		mcp.WithTitleAnnotation("List Sessions"),
-		mcp.WithDescription("List active API sessions: remote address, user agent, and expiry. Useful for detecting unauthorised access."),
+		mcp.WithDescription("List active API sessions: remote address, user agent, and expiry. Useful for detecting unauthorised access. From FTL v6.9, an application password can list sessions only while webserver.api.app_sudo is on."),
 		mcp.WithReadOnlyHintAnnotation(true),
 	), authSessionsHandler(r))
 
 	addTool(s, r, mcp.NewTool("pihole_auth_revoke_session",
 		mcp.WithTitleAnnotation("Revoke Session"),
-		mcp.WithDescription("Revoke an active API session by ID. Refuses to revoke the session this server is using."),
+		mcp.WithDescription("Revoke an active API session by ID. Refuses to revoke the session this server is using. From FTL v6.9, an application password can end sessions only while webserver.api.app_sudo is on."),
 		mcp.WithNumber("id", mcp.Required(), mcp.Description("Session ID to revoke.")),
 		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithIdempotentHintAnnotation(true),

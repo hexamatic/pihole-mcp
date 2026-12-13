@@ -1,0 +1,32 @@
+{
+  "host": {
+    "dmi": {
+      "bios": {
+        "vendor": null
+      },
+      "board": {
+        "name": null,
+        "vendor": null,
+        "version": null
+      },
+      "product": {
+        "family": null,
+        "name": null,
+        "version": null
+      },
+      "sys": {
+        "vendor": null
+      }
+    },
+    "model": null,
+    "uname": {
+      "domainname": "(none)",
+      "machine": "aarch64",
+      "nodename": "1d91669a1139",
+      "release": "7.0.14-linuxkit",
+      "sysname": "Linux",
+      "version": "#1 SMP PREEMPT Mon Nov 16 18:31:34 UTC 2026"
+    }
+  },
+  "took": 0.00014925003051757812
+}

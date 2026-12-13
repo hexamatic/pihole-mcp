@@ -49,12 +49,25 @@ func toolErrorText(action string, err error) string {
 			"this change. Check its current state with the matching list or get tool before trying again.", uncertainErr.Err)
 	case errors.As(err, &authErr):
 		msg += fmt.Sprintf(": %s. Check PIHOLE_PASSWORD or use an application password.", authErr.Message)
+	case errors.As(err, &forbiddenErr) && forbiddenErr.SessionsRestricted():
+		msg += fmt.Sprintf(": %s. From FTL v6.9 Pi-hole lets only an admin password list or end API "+
+			"sessions, or an application password while webserver.api.app_sudo is true; the password this "+
+			"server uses for that Pi-hole (PIHOLE_PASSWORD, or PIHOLE_<n>_PASSWORD for a numbered instance) "+
+			"is neither. To see or end sessions without changing anything, use the Pi-hole web interface "+
+			"(Settings > Web Interface / API). Otherwise use the admin password (only if two-factor authentication "+
+			"is off, since this server cannot send a TOTP code), or, if it is an application "+
+			"password, turn on webserver.api.app_sudo (Settings > All Settings, or "+
+			"`pihole-FTL --config webserver.api.app_sudo true` on the Pi-hole), which also lets it change "+
+			"settings and export or import backups.",
+			forbiddenErr.Message)
 	case errors.As(err, &forbiddenErr) && forbiddenErr.AppSudoRequired():
-		msg += fmt.Sprintf(": %s. PIHOLE_PASSWORD is a Pi-hole application password, and Pi-hole lets an "+
+		msg += fmt.Sprintf(": %s. This server logs in to that Pi-hole with an application password "+
+			"(PIHOLE_PASSWORD, or PIHOLE_<n>_PASSWORD for a numbered instance), and Pi-hole lets an "+
 			"application password read settings but not change them, export a backup or import one while "+
 			"webserver.api.app_sudo is false. Turn on webserver.api.app_sudo in the Pi-hole web interface "+
 			"(Settings > All Settings) or with `pihole-FTL --config webserver.api.app_sudo true` on the Pi-hole, "+
-			"or use the admin password instead. This server cannot change the setting itself while it is "+
+			"or use the admin password instead (only if two-factor authentication is off, since this server cannot "+
+			"send a TOTP code). This server cannot change the setting itself while it is "+
 			"logged in with the application password.",
 			forbiddenErr.Message)
 	case errors.As(err, &forbiddenErr):
