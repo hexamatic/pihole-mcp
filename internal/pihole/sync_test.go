@@ -475,3 +475,41 @@ func TestApplyPlan_ReadsTheGroupsMembersWhenItDeletesIt(t *testing.T) {
 		t.Errorf("the group delete should fail and name the client that joined, got %+v", res)
 	}
 }
+
+func TestApplyPlan_KeepsAGroupWhenADeletedMemberIsBack(t *testing.T) {
+	// The check at delete time skipped any entry this sync had deleted, so
+	// one that someone put back in the group meanwhile lost its membership.
+	srcFake, tgtFake, src, _ := newSyncPair(t)
+	srcFake.AddGroup("Default", "", true)
+	tgtFake.AddGroup("Default", "", true)
+	tgtFake.AddGroup("kids", "", true)
+	tgtFake.AddClient("192.168.1.70", "only on the target")
+	tgtFake.SetClientGroups("192.168.1.70", "kids")
+
+	// Another administrator puts the client back, in kids, as soon as the
+	// sync deletes it.
+	inner := tgtFake.Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner.ServeHTTP(w, r)
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/clients/") {
+			tgtFake.AddClient("192.168.1.70", "put back")
+			tgtFake.SetClientGroups("192.168.1.70", "kids")
+		}
+	}))
+	t.Cleanup(srv.Close)
+	tgt := pihole.New(srv.URL, "test", pihole.WithName("secondary"), pihole.WithRetry(0, time.Second))
+
+	cats := []pihole.SyncCategory{pihole.CategoryGroups, pihole.CategoryClients}
+	d, err := pihole.ComputeDiff(context.Background(), src, tgt, cats)
+	if err != nil {
+		t.Fatalf("ComputeDiff: %v", err)
+	}
+	res := pihole.ApplyPlan(context.Background(), tgt, d, true)
+
+	if tgtFake.GroupCount() != 2 {
+		t.Errorf("kids was deleted while a client was back in it: %+v", res)
+	}
+	if got := tgtFake.ClientGroups("192.168.1.70"); !slices.Equal(got, []string{"kids"}) {
+		t.Errorf("client 192.168.1.70 is in %v, want [kids]", got)
+	}
+}

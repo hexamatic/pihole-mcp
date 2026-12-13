@@ -766,8 +766,9 @@ type ApplyResult struct {
 //
 // A group delete is refused, as a failed step, while a rule, list or client
 // that stays on the target still belongs to the group, since FTL would take
-// it out of the group too. An entry counts as staying unless this sync has
-// deleted it, so one whose own delete failed keeps its group.
+// it out of the group too. Members are read from the target just before the
+// delete, so one whose own delete failed, or that someone put back, keeps
+// its group.
 func ApplyPlan(ctx context.Context, target *Client, d *Diff, prune bool) ApplyResult {
 	ops := d.plan(prune)
 	res := ApplyResult{Ops: make([]OpResult, 0, len(ops))}
@@ -779,7 +780,6 @@ func ApplyPlan(ctx context.Context, target *Client, d *Diff, prune bool) ApplyRe
 		}
 	}
 	cnamesDone := false
-	deleted := map[string]bool{}
 	for _, op := range ops {
 		if op.category == CategoryCNAME {
 			// Every CNAME change goes in one write, at the first of them.
@@ -795,7 +795,7 @@ func ApplyPlan(ctx context.Context, target *Client, d *Diff, prune bool) ApplyRe
 		if op.category == CategoryGroups && op.action == "delete" {
 			// Read now, not at plan time: an entry can join the group
 			// between the plan and this step.
-			users, checkErr = d.groupMembersNow(ctx, target, op.key, deleted)
+			users, checkErr = d.groupMembersNow(ctx, target, op.key)
 		}
 		if err := ctx.Err(); err != nil {
 			or.Err = err.Error()
@@ -811,25 +811,23 @@ func ApplyPlan(ctx context.Context, target *Client, d *Diff, prune bool) ApplyRe
 			res.Failed++
 		} else {
 			res.Applied++
-			if op.action == "delete" {
-				deleted[op.key] = true
-			}
 		}
 		res.Ops = append(res.Ops, or)
 	}
 	return res
 }
 
-// groupMembersNow reads, from the target as it is now, the members of the
-// group with key that this sync has not deleted.
-func (d *Diff) groupMembersNow(ctx context.Context, target *Client, key string, deleted map[string]bool) ([]string, error) {
+// groupMembersNow reads the members the group with key has on the target as
+// it is now. Every one counts: an entry this sync deleted is gone from the
+// read, and one that is there again was put back by someone else.
+func (d *Diff) groupMembersNow(ctx context.Context, target *Client, key string) ([]string, error) {
 	for _, g := range d.removedGroups() {
 		if g.key == key {
 			users, err := readGroupUsers(ctx, target, []item{g})
 			if err != nil {
 				return nil, err
 			}
-			return survivors(users[key], deleted), nil
+			return survivors(users[key], nil), nil
 		}
 	}
 	return nil, fmt.Errorf("group %s is not in the plan", key)
