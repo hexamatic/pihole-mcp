@@ -104,7 +104,7 @@ func TestRetry_SeatsExceeded_IsNotRetried(t *testing.T) {
 	}
 
 	// The message has to tell the user how to fix it themselves.
-	for _, want := range []string{"max_sessions", "pihole_auth_revoke_session"} {
+	for _, want := range []string{"max_sessions", "above its current value", "Currently active sessions", "cannot list or end sessions itself"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error message does not mention %q; got: %s", want, err)
 		}
