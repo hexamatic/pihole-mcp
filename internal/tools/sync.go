@@ -239,13 +239,19 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		// FTL takes a deleted group's members out of it with it, so pruning a
 		// group that entries staying on the target still belong to changes
 		// them too, which no plan step shows. Refused in both modes.
-		if inUse := diff.GroupsInUse(prune); len(inUse) > 0 {
-			return mcp.NewToolResultError(groupsInUseText(source.Name(), target.Name(), inUse)), nil
+		if prune {
+			inUse, err := diff.GroupsInUse(ctx, target)
+			if err != nil {
+				return toolError("check which entries use the groups a prune would delete, so nothing was changed", err), nil
+			}
+			if len(inUse) > 0 {
+				return mcp.NewToolResultError(groupsInUseText(source.Name(), target.Name(), inUse)), nil
+			}
 		}
 
 		// pihole_lists_add refuses a file:// list on an FTL release that lets
 		// one read any file Pi-hole can read; a sync must not add one either.
-		if added := diff.FileListsAdded(); len(added) > 0 {
+		if added := diff.FileListsWritten(); len(added) > 0 {
 			if res := refuseFileListSync(ctx, target, added, cats); res != nil {
 				return res, nil
 			}
@@ -306,7 +312,10 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		output.RestartError = format.Untrusted(res.RestartError)
 		// Every step applied, so the target now matches. in_sync used to keep
 		// the value from before the apply and read false after a clean sync.
-		output.InSync = res.Failed == 0
+		// A CNAME change whose FTL restart failed is saved but may not be
+		// served, so it is not finished either.
+		unfinished := res.Failed > 0 || res.RestartError != ""
+		output.InSync = !unfinished
 
 		sendLog(ctx, mcp.LoggingLevelInfo, "sync", map[string]any{
 			"event": "instance_sync", "source": source.Name(), "target": target.Name(),
@@ -314,10 +323,14 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		})
 
 		var b strings.Builder
-		if res.Failed > 0 {
+		switch {
+		case res.Failed > 0:
 			fmt.Fprintf(&b, "**Sync %s → %s did not finish.** %d applied, %d failed, so %s is only partly synced.\n",
 				source.Name(), target.Name(), res.Applied, res.Failed, target.Name())
-		} else {
+		case res.RestartError != "":
+			fmt.Fprintf(&b, "**Sync %s → %s did not finish.** %d applied, but the FTL restart the CNAME changes need did not complete, "+
+				"so %s may not be serving them yet.\n", source.Name(), target.Name(), res.Applied, target.Name())
+		default:
 			fmt.Fprintf(&b, "**Synced %s → %s.** %d applied, %d failed.\n", source.Name(), target.Name(), res.Applied, res.Failed)
 		}
 		if output.SnapshotPath != "" {
@@ -337,7 +350,8 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if res.Failed > 0 {
 			b.WriteString("Fix what the failed steps say, then run the sync again with mode=plan to see what is left.")
 			if output.SnapshotPath != "" {
-				b.WriteString(" To put the target back as it was, import the backup with pihole_teleporter_import.")
+				fmt.Fprintf(&b, " To put the target back as it was, import the backup with pihole_teleporter_import, "+
+					"file_path=%q and instance=%q; without instance it would go to the default instance.", output.SnapshotPath, target.Name())
 			}
 			b.WriteString("\n")
 		}
@@ -345,7 +359,7 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		// Any failed step makes the call an error, with the per-step results
 		// and the backup kept in it. Only a sync where nothing applied used
 		// to be one, so a partly applied sync read as a success.
-		result.IsError = res.Failed > 0
+		result.IsError = unfinished
 		return result, nil
 	}
 }

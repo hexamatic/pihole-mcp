@@ -11,6 +11,7 @@ import (
 
 	"github.com/hexamatic/pihole-mcp/internal/pihole"
 	"github.com/hexamatic/pihole-mcp/internal/pihole/piholefake"
+	"github.com/mark3labs/mcp-go/server"
 )
 
 // wrappedTargetRegistry is twoFakeRegistry with the secondary's requests
@@ -341,5 +342,69 @@ func TestSync_APartlyAppliedSyncIsAnError(t *testing.T) {
 	}
 	if text := resultText(res); !strings.Contains(text, out.SnapshotPath) || !strings.Contains(text, "ads.example.com") {
 		t.Errorf("the reply should name the failed step and the backup, got:\n%s", text)
+	}
+	// pihole_teleporter_import goes to the default instance, here the
+	// source, unless told otherwise.
+	if text := resultText(res); !strings.Contains(text, `instance="secondary"`) {
+		t.Errorf("the rollback advice should name the target instance, got:\n%s", text)
+	}
+}
+
+func TestSync_GroupsWithoutPruneNeedNoOtherEndpoint(t *testing.T) {
+	// Memberships matter only to a prune that deletes a group, but they were
+	// read for every comparison that found a target-only group, so a proxy
+	// blocking /clients broke a groups-only diff.
+	reg, f1, f2 := wrappedTargetRegistry(t, func(inner http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/clients", "/api/domains", "/api/lists":
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			inner.ServeHTTP(w, r)
+		})
+	})
+	f1.AddGroup("Default", "", true)
+	f2.AddGroup("Default", "", true)
+	f2.AddGroup("kids", "", true)
+
+	for name, handler := range map[string]func(*pihole.Registry) server.ToolHandlerFunc{
+		"diff": instanceDiffHandler, "sync plan": instanceSyncHandler,
+	} {
+		res := callRaw(t, handler(reg), map[string]any{"target": "secondary", "categories": "groups"})
+		if res.IsError {
+			t.Errorf("%s without prune failed: %s", name, resultText(res))
+		}
+	}
+}
+
+func TestSync_RefusesToEnableAFileListOnAVulnerableTarget(t *testing.T) {
+	// The file:// check covered lists the sync added, but an update can
+	// enable one the target already has.
+	var puts atomic.Int32
+	reg, f1, f2 := wrappedTargetRegistry(t, func(inner http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/info/version" {
+				writeTestJSON(w, map[string]any{"version": map[string]any{"ftl": map[string]any{"local": map[string]any{"version": "v6.4"}}}})
+				return
+			}
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/lists/") {
+				puts.Add(1)
+			}
+			inner.ServeHTTP(w, r)
+		})
+	})
+	f1.AddList("block", "file:///etc/pihole/local.list", "local", true)
+	f2.AddList("block", "file:///etc/pihole/local.list", "local", false)
+
+	args := map[string]any{"target": "secondary", "categories": "lists"}
+	res := callRaw(t, instanceSyncHandler(reg), args)
+	if text := resultText(res); !res.IsError || !strings.Contains(text, "GHSA-667h-gpmh-7gxc") {
+		t.Fatalf("the plan should refuse to enable the file:// list, got: %s", text)
+	}
+	args["mode"], args["confirm_token"], args["snapshot"] = "apply", confirmToken(t, reg, false, pihole.CategoryLists), false
+	_ = callRaw(t, instanceSyncHandler(reg), args)
+	if n := puts.Load(); n != 0 {
+		t.Errorf("the sync updated a file:// list on FTL v6.4 (%d PUT)", n)
 	}
 }

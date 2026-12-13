@@ -147,12 +147,16 @@ func TestIntegrationMulti_PruneKeepsAGroupStillInUse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compute diff: %v", err)
 	}
+	inUse, err := diff.GroupsInUse(ctx, target)
+	if err != nil {
+		t.Fatalf("groups in use: %v", err)
+	}
 	var named bool
-	for _, g := range diff.GroupsInUse(true) {
+	for _, g := range inUse {
 		named = named || (g.Group == group && slices.Contains(g.Users, "client "+client))
 	}
 	if !named {
-		t.Fatalf("a prune should report %s as still used by client %s, got %+v", group, client, diff.GroupsInUse(true))
+		t.Fatalf("a prune should report %s as still used by client %s, got %+v", group, client, inUse)
 	}
 
 	// Apply only when deleting the seeded group is the whole plan, so the

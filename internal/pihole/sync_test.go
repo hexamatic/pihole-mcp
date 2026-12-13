@@ -446,3 +446,32 @@ func TestParseSyncCategory(t *testing.T) {
 		t.Errorf("error %q should name the input and list valid categories", err)
 	}
 }
+
+func TestApplyPlan_ReadsTheGroupsMembersWhenItDeletesIt(t *testing.T) {
+	// The membership check used what the plan read, so a client that joined
+	// the group between the plan and the apply was taken out of it with the
+	// group.
+	srcFake, tgtFake, src, tgt := newSyncPair(t)
+	srcFake.AddGroup("Default", "", true)
+	tgtFake.AddGroup("Default", "", true)
+	tgtFake.AddGroup("kids", "child devices", true)
+
+	d, err := pihole.ComputeDiff(context.Background(), src, tgt, []pihole.SyncCategory{pihole.CategoryGroups})
+	if err != nil {
+		t.Fatalf("ComputeDiff: %v", err)
+	}
+	if inUse, err := d.GroupsInUse(context.Background(), tgt); err != nil || len(inUse) != 0 {
+		t.Fatalf("setup: kids should be unused at plan time, got %+v, %v", inUse, err)
+	}
+
+	tgtFake.AddClient("192.168.1.60", "joined after the plan")
+	tgtFake.SetClientGroups("192.168.1.60", "kids")
+	res := pihole.ApplyPlan(context.Background(), tgt, d, true)
+
+	if got := tgtFake.ClientGroups("192.168.1.60"); !slices.Equal(got, []string{"kids"}) {
+		t.Errorf("client 192.168.1.60 is in %v, want [kids]", got)
+	}
+	if res.Failed != 1 || len(res.Ops) != 1 || !strings.Contains(res.Ops[0].Err, "client 192.168.1.60") {
+		t.Errorf("the group delete should fail and name the client that joined, got %+v", res)
+	}
+}

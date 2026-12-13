@@ -190,18 +190,18 @@ func readLists(ctx context.Context, c *Client) (map[string]item, error) {
 			add: func(ctx context.Context, c *Client, _ bool) error {
 				// pihole_lists_add refuses a file:// list on an FTL release
 				// that lets one read any file; a sync copied one straight in.
-				if IsFileList(l.Address) {
-					if err := CheckFileLists(ctx, c); err != nil {
-						var unsafe *UnsafeFileListError
-						if errors.As(err, &unsafe) {
-							return fmt.Errorf("refused a file:// list: %w", err)
-						}
-						return fmt.Errorf("refused a file:// list, since the target's FTL release could not be read: %w", err)
-					}
+				if err := checkFileListWrite(ctx, c, l.Address); err != nil {
+					return err
 				}
 				return c.Post(ctx, "/lists?type="+url.QueryEscape(l.Type), map[string]any{"address": l.Address, "comment": l.Comment, "enabled": l.Enabled}, nil)
 			},
 			update: func(ctx context.Context, c *Client, _ bool) error {
+				// An update can enable a file:// list, and FTL creates the
+				// list if it has gone since the diff, so it is held to the
+				// same check as an add.
+				if err := checkFileListWrite(ctx, c, l.Address); err != nil {
+					return err
+				}
 				return c.Put(ctx, single, map[string]any{"comment": l.Comment, "enabled": l.Enabled, "type": l.Type}, nil)
 			},
 			delete: func(ctx context.Context, c *Client, _ bool) error {
@@ -210,6 +210,23 @@ func readLists(ctx context.Context, c *Client) (map[string]item, error) {
 		}
 	}
 	return m, nil
+}
+
+// checkFileListWrite refuses to add or update a file:// list on a target
+// whose FTL release lets one read any file Pi-hole can read, or whose release
+// cannot be read.
+func checkFileListWrite(ctx context.Context, c *Client, address string) error {
+	if !IsFileList(address) {
+		return nil
+	}
+	if err := CheckFileLists(ctx, c); err != nil {
+		var unsafe *UnsafeFileListError
+		if errors.As(err, &unsafe) {
+			return fmt.Errorf("refused a file:// list: %w", err)
+		}
+		return fmt.Errorf("refused a file:// list, since the target's FTL release could not be read: %w", err)
+	}
+	return nil
 }
 
 func readGroups(ctx context.Context, c *Client) (map[string]item, error) {
@@ -374,9 +391,6 @@ type Diff struct {
 	Source     string
 	Target     string
 	Categories []CategoryDiff
-	// groupUsers holds, for each group only the target has, the target's
-	// rules, lists and clients that belong to it, keyed by the group's key.
-	groupUsers map[string][]groupUser
 }
 
 // groupUser is a rule, list or client that belongs to a group.
@@ -422,11 +436,6 @@ func ComputeDiff(ctx context.Context, source, target *Client, cats []SyncCategor
 			}
 		}
 		d.Categories = append(d.Categories, cd)
-		if cat == CategoryGroups && len(cd.removed) > 0 {
-			if d.groupUsers, err = readGroupUsers(ctx, target, cd.removed); err != nil {
-				return nil, fmt.Errorf("read which entries on %s belong to the groups only it has: %w", target.Name(), err)
-			}
-		}
 	}
 	return d, nil
 }
@@ -548,10 +557,17 @@ type GroupInUse struct {
 // lists or clients staying on the target still belong to, including entries
 // in categories the sync does not compare. Deleting one would take them out
 // of it too, a change the plan cannot show, so the sync tool refuses it. An
-// entry the same plan deletes does not count.
-func (d *Diff) GroupsInUse(prune bool) []GroupInUse {
-	if !prune {
-		return nil
+// entry the same plan deletes does not count. It reads the target's rules,
+// lists and clients only when the plan deletes a group, so a sync that
+// deletes none needs nothing beyond its own categories.
+func (d *Diff) GroupsInUse(ctx context.Context, target *Client) ([]GroupInUse, error) {
+	groups := d.removedGroups()
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	users, err := readGroupUsers(ctx, target, groups)
+	if err != nil {
+		return nil, fmt.Errorf("read which entries on %s belong to the groups only it has: %w", target.Name(), err)
 	}
 	deleted := map[string]bool{}
 	for _, cd := range d.Categories {
@@ -560,24 +576,29 @@ func (d *Diff) GroupsInUse(prune bool) []GroupInUse {
 		}
 	}
 	var out []GroupInUse
-	for _, cd := range d.Categories {
-		if cd.Category != CategoryGroups {
-			continue
-		}
-		for _, g := range cd.removed {
-			if users := d.survivors(g.key, deleted); len(users) > 0 {
-				out = append(out, GroupInUse{Group: g.label, Users: users})
-			}
+	for _, g := range groups {
+		if names := survivors(users[g.key], deleted); len(names) > 0 {
+			out = append(out, GroupInUse{Group: g.label, Users: names})
 		}
 	}
-	return out
+	return out, nil
 }
 
-// survivors returns the labels of the group's members that are not in
-// deleted, sorted.
-func (d *Diff) survivors(group string, deleted map[string]bool) []string {
+// removedGroups returns the groups only the target has.
+func (d *Diff) removedGroups() []item {
+	for _, cd := range d.Categories {
+		if cd.Category == CategoryGroups {
+			return cd.removed
+		}
+	}
+	return nil
+}
+
+// survivors returns the labels of the members that are not in deleted,
+// sorted.
+func survivors(members []groupUser, deleted map[string]bool) []string {
 	var out []string
-	for _, u := range d.groupUsers[group] {
+	for _, u := range members {
 		if !deleted[u.key] {
 			out = append(out, u.label)
 		}
@@ -586,16 +607,16 @@ func (d *Diff) survivors(group string, deleted map[string]bool) []string {
 	return out
 }
 
-// FileListsAdded returns the file:// lists the plan adds to the target, which
-// it may do only on an FTL release that restricts what they can read
-// (CheckFileLists).
-func (d *Diff) FileListsAdded() []string {
+// FileListsWritten returns the file:// lists the plan adds to the target or
+// updates there, which it may do only on an FTL release that restricts what
+// they can read (CheckFileLists). An update counts: it can enable one.
+func (d *Diff) FileListsWritten() []string {
 	var out []string
 	for _, cd := range d.Categories {
 		if cd.Category != CategoryLists {
 			continue
 		}
-		for _, it := range cd.added {
+		for _, it := range append(append([]item(nil), cd.added...), cd.changed...) {
 			if it.fileList {
 				out = append(out, it.label)
 			}
@@ -770,11 +791,17 @@ func ApplyPlan(ctx context.Context, target *Client, d *Diff, prune bool) ApplyRe
 		}
 		or := OpResult{Category: string(op.category), Action: op.action, Item: op.label}
 		var users []string
+		var checkErr error
 		if op.category == CategoryGroups && op.action == "delete" {
-			users = d.survivors(op.key, deleted)
+			// Read now, not at plan time: an entry can join the group
+			// between the plan and this step.
+			users, checkErr = d.groupMembersNow(ctx, target, op.key, deleted)
 		}
 		if err := ctx.Err(); err != nil {
 			or.Err = err.Error()
+			res.Failed++
+		} else if checkErr != nil {
+			or.Err = fmt.Sprintf("not deleted: could not check which entries still belong to the group: %v", checkErr)
 			res.Failed++
 		} else if len(users) > 0 {
 			or.Err = fmt.Sprintf("not deleted: the group still has members the sync keeps (%s), and Pi-hole would take them out of it with the group", nameSome(users))
@@ -791,6 +818,21 @@ func ApplyPlan(ctx context.Context, target *Client, d *Diff, prune bool) ApplyRe
 		res.Ops = append(res.Ops, or)
 	}
 	return res
+}
+
+// groupMembersNow reads, from the target as it is now, the members of the
+// group with key that this sync has not deleted.
+func (d *Diff) groupMembersNow(ctx context.Context, target *Client, key string, deleted map[string]bool) ([]string, error) {
+	for _, g := range d.removedGroups() {
+		if g.key == key {
+			users, err := readGroupUsers(ctx, target, []item{g})
+			if err != nil {
+				return nil, err
+			}
+			return survivors(users[key], deleted), nil
+		}
+	}
+	return nil, fmt.Errorf("group %s is not in the plan", key)
 }
 
 // nameSome joins the first few names, saying how many more there are.
