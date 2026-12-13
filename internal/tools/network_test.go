@@ -437,6 +437,19 @@ func TestNetworkDeleteDevice_NegativeID(t *testing.T) {
 	h.AssertNone(t, "", "")
 }
 
+// mcp-go's RequireInt truncates a JSON number toward zero, so id 12.9 used to
+// delete device 12: a record the caller never named, gone for good.
+func TestNetworkDeleteDevice_FractionalIDDeletesNothing(t *testing.T) {
+	h := piholeHandler(map[string]any{"/network/devices/12": nil})
+	c := newTestClient(t, h)
+
+	text := callToolExpectError(t, networkDeleteDeviceHandler, c, map[string]any{"id": 12.9})
+	if !strings.Contains(text, "whole number") || !strings.Contains(text, "Nothing was deleted") {
+		t.Errorf("expected a whole-number refusal that says nothing was deleted, got: %s", text)
+	}
+	h.AssertNone(t, "", "")
+}
+
 func TestNetworkInfo_FailureIsReported(t *testing.T) {
 	// Both requests' errors were discarded, so a Pi-hole that refused them
 	// was reported as having no network information.

@@ -1,0 +1,144 @@
+{
+  "%cpu": 0.029999999329447746,
+  "%mem": 0.1864410936832428,
+  "active_clients": 1,
+  "blocking": "enabled",
+  "cache": {
+    "evicted": 0,
+    "inserted": 20,
+    "size": 10000
+  },
+  "config": {
+    "dhcp_active": false,
+    "dhcp_end": "",
+    "dhcp_ipv6": false,
+    "dhcp_start": "",
+    "dns_dnssec": false,
+    "dns_domain": "lan",
+    "dns_num_upstreams": 2,
+    "dns_port": 53,
+    "dns_revServer_active": false,
+    "privacy_level": 0
+  },
+  "gravity_size": 87680,
+  "host_model": null,
+  "iface": {
+    "v4": {
+      "addr": "172.20.0.3",
+      "gw_addr": "172.20.0.1",
+      "name": "eth0",
+      "num_addrs": 1,
+      "rx_bytes": {
+        "unit": "M",
+        "value": 1.3604049682617188
+      },
+      "tx_bytes": {
+        "unit": "k",
+        "value": 76.6748046875
+      }
+    },
+    "v6": {
+      "addr": null,
+      "gw_addr": null,
+      "name": "eth0",
+      "num_addrs": 0
+    }
+  },
+  "node_name": "1d91669a1139",
+  "pid": 188,
+  "queries": {
+    "blocked": 8,
+    "percent_blocked": 30.769229888916016,
+    "query_frequency": 0.8666666666666667,
+    "total": 26
+  },
+  "recent_blocked": "adservice.google.com",
+  "sensors": {
+    "cpu_temp": null,
+    "hot_limit": 60,
+    "unit": "C"
+  },
+  "system": {
+    "cpu": {
+      "%cpu": 1.9600000381469727,
+      "load": {
+        "percent": [
+          9.2,
+          7.1,
+          5.2
+        ],
+        "raw": [
+          0.92,
+          0.71,
+          0.52
+        ]
+      },
+      "nprocs": 10
+    },
+    "ftl": {
+      "%cpu": 0.029999999329447746,
+      "%mem": 0.18584543466567993
+    },
+    "memory": {
+      "ram": {
+        "%used": 45.49917170384127,
+        "available": 2814272,
+        "free": 405924,
+        "total": 6043732,
+        "used": 2749848
+      },
+      "swap": {
+        "%used": 10.366479364316422,
+        "free": 939872,
+        "total": 1048572,
+        "used": 108700
+      }
+    },
+    "procs": 696,
+    "uptime": 306093
+  },
+  "took": 0.00194859504699707,
+  "top_blocked": "doubleclick.net",
+  "top_client": "localhost",
+  "top_domain": "github.com",
+  "version": {
+    "core": {
+      "local": {
+        "branch": "master",
+        "hash": "f7c0220e",
+        "version": "v6.6"
+      },
+      "remote": {
+        "hash": "f7c0220e",
+        "version": "v6.6"
+      }
+    },
+    "docker": {
+      "local": "2026.11.0",
+      "remote": "2026.11.0"
+    },
+    "ftl": {
+      "local": {
+        "branch": "master",
+        "date": "2026-11-11 18:30:30 +0000",
+        "hash": "2a0fcb74",
+        "version": "v6.9"
+      },
+      "remote": {
+        "hash": "2a0fcb74",
+        "version": "v6.9"
+      }
+    },
+    "web": {
+      "local": {
+        "branch": "master",
+        "hash": "fb699c4e",
+        "version": "v6.6.1"
+      },
+      "remote": {
+        "hash": "fb699c4e",
+        "version": "v6.6.1"
+      }
+    }
+  }
+}

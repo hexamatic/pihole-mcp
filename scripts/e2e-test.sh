@@ -313,6 +313,11 @@ sleep 1
 call_tool_expect "pihole_dns_get_blocking" '{}' "dns_get_blocking (verify disabled)" "**Blocking:** disabled"
 call_tool "pihole_dns_set_blocking" '{"blocking":true}' "dns_set_blocking (re-enable)"
 call_tool_expect "pihole_dns_get_blocking" '{}' "dns_get_blocking (verify re-enabled)" "**Blocking:** enabled"
+# FTL takes a negative timer as no timer at all, so this used to switch
+# blocking off for good. It must be refused before anything is sent, which the
+# read-back proves: blocking is still on.
+call_tool "pihole_dns_set_blocking" '{"blocking":false,"timer":-60}' "dns_set_blocking (negative timer, should fail)" expect_error
+call_tool_expect "pihole_dns_get_blocking" '{}' "dns_get_blocking (still enabled after the refused timer)" "**Blocking:** enabled"
 
 echo ""
 echo "--- Statistics ---"
@@ -344,6 +349,8 @@ call_tool "pihole_info_messages"
 # route, the auth path and the error surfacing, and must fail cleanly rather
 # than report success.
 call_tool "pihole_info_dismiss_message" '{"id":999999}' "info_dismiss_message (unknown id, should fail)" expect_error
+# A fractional id used to be truncated and dismiss a different message.
+call_tool "pihole_info_dismiss_message" '{"id":1.5}' "info_dismiss_message (fractional id, should fail)" expect_error
 call_tool "pihole_info_client"
 call_tool "pihole_info_ftl"
 call_tool "pihole_info_metrics"
@@ -684,6 +691,8 @@ call_tool "pihole_teleporter_export"
 # config the Configuration section above asserts on.
 EXPORTED_BACKUP=$(printf '%s' "$RESULT_TEXT" | grep -oE '/[^ ]+\.zip' | head -1)
 if [ -n "$EXPORTED_BACKUP" ]; then
+    # Anything but exactly "plan" used to run a live import.
+    call_tool "pihole_teleporter_import" "{\"file_path\":\"${EXPORTED_BACKUP}\",\"mode\":\"Plan\"}" "teleporter_import (unknown mode, should fail)" expect_error
     call_tool_expect "pihole_teleporter_import" "{\"file_path\":\"${EXPORTED_BACKUP}\",\"config\":false,\"gravity\":true,\"dhcp_leases\":false}" "teleporter_import (round trip of this run's export)" "Import complete"
     # The import backs the instance up first and names the file; remove it,
     # since it holds the password hash and the query database.

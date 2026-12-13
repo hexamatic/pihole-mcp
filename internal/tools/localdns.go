@@ -361,10 +361,16 @@ func localCNAMEAddHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 
 		record := alias + "," + target
-		if ttl := req.GetInt("ttl", -1); ttl >= 0 {
-			if err := validateIntRange("ttl", ttl, 0, maxTTL); err != nil {
-				return mcp.NewToolResultError("Invalid " + err.Error()), nil
-			}
+		// GetInt truncated the TTL and dropped a negative one, so the record
+		// stored was not the one asked for.
+		ttl, given, err := wholeNumberArg(req, "ttl")
+		if err == nil && given {
+			err = validateIntRange("ttl", ttl, 0, maxTTL)
+		}
+		if err != nil {
+			return mcp.NewToolResultError("Invalid " + err.Error() + ". Nothing was added; omit ttl to use the Pi-hole default."), nil
+		}
+		if given {
 			record += "," + strconv.Itoa(ttl)
 		}
 

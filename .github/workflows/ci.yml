@@ -26,7 +26,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
 
@@ -125,7 +125,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
 
@@ -174,7 +174,7 @@ jobs:
   # would not compile — which cost every green run the full length of validate,
   # roughly 45% of CI wall-clock, to save a runner-minute on the rare red one.
   #
-  # One leg per supported Pi-hole release. FTL v6.8 is the current release and
+  # One leg per supported Pi-hole release. FTL v6.9 is the current release and
   # moves with Dependabot; FTL v6.7 is held back on purpose, because it predates
   # the v6.8 changes to /history and /config that the server still has to cope
   # with on older installs. Each compose file starts its own two-instance pair.
@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ftl: ["v6.8", "v6.7"]
+        ftl: ["v6.9", "v6.7"]
     env:
       COMPOSE: ci/compose/pihole-${{ matrix.ftl }}.yml
     steps:
@@ -193,7 +193,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
 

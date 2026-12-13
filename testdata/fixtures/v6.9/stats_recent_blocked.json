@@ -1,0 +1,13 @@
+{
+  "blocked": [
+    "adservice.google.com",
+    "ads.yahoo.com",
+    "googleadservices.com",
+    "google-analytics.com",
+    "google-analytics.com",
+    "doubleclick.net",
+    "doubleclick.net",
+    "doubleclick.net"
+  ],
+  "took": 0.000056982040405273438
+}

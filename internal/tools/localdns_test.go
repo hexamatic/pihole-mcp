@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -303,6 +304,28 @@ func TestLocalCNAMEAdd_WithAndWithoutTTL(t *testing.T) {
 		})
 		rec.Only(t, "PUT", "/config/dns/cnameRecords/files.home,nas.home,300")
 	})
+}
+
+// The TTL is part of the stored record, and GetInt truncated it: ttl 300.5
+// stored a record with 300, and any negative value, or one that was not a
+// number at all, was dropped so the record took Pi-hole's default instead.
+func TestLocalCNAMEAdd_TTLThatIsNotAWholeNumberAddsNothing(t *testing.T) {
+	for _, ttl := range []any{300.5, -5.0, -0.5, "soon"} {
+		t.Run(fmt.Sprint(ttl), func(t *testing.T) {
+			rec := piholeHandler(map[string]any{
+				"/config/dns/cnameRecords/files.home,nas.home":     map[string]any{},
+				"/config/dns/cnameRecords/files.home,nas.home,300": map[string]any{},
+				"/config/dns/cnameRecords/files.home,nas.home,0":   map[string]any{},
+			})
+			text := callToolExpectError(t, localCNAMEAddHandler, newTestClient(t, rec), map[string]any{
+				"alias": "files.home", "target": "nas.home", "ttl": ttl, "restart": false,
+			})
+			if !strings.Contains(text, "Invalid ttl") || !strings.Contains(text, "Nothing was added") {
+				t.Errorf("expected an invalid-ttl refusal that says nothing was added, got: %s", text)
+			}
+			rec.AssertNone(t, "PUT", "")
+		})
+	}
 }
 
 func TestLocalCNAMEDelete_MatchesOnAliasAlone(t *testing.T) {
