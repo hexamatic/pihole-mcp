@@ -7,6 +7,7 @@ import (
 
 	"github.com/hexamatic/pihole-mcp/internal/pihole"
 
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
 
@@ -272,4 +273,47 @@ func TestListsAdd_FileListsNeedAFixedRelease(t *testing.T) {
 	web := piholeHandler(map[string]any{"POST /lists": map[string]any{"lists": []any{}}})
 	callTool(t, listsAddHandler, newTestClient(t, web), map[string]any{"type": "block", "address": "https://example.com/list.txt"})
 	web.AssertNone(t, "GET", "/info/version")
+}
+
+// requireID stands between a tool argument and the record a destructive call
+// addresses. mcp-go's RequireInt truncates a JSON number, so before it 12.9
+// deleted record 12 and 0.5 revoked session 0.
+func TestRequireID(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		args    map[string]any
+		want    int
+		wantErr string
+	}{
+		{"whole float", map[string]any{"id": 12.0}, 12, ""},
+		{"zero", map[string]any{"id": 0.0}, 0, ""},
+		{"go int", map[string]any{"id": 7}, 7, ""},
+		{"numeric string", map[string]any{"id": "12"}, 12, ""},
+		{"fraction", map[string]any{"id": 12.9}, 0, "whole number (got 12.9)"},
+		{"fraction below one", map[string]any{"id": 0.5}, 0, "whole number"},
+		{"fractional string", map[string]any{"id": "12.9"}, 0, "whole number"},
+		{"negative", map[string]any{"id": -1.0}, 0, "must not be negative"},
+		{"too large", map[string]any{"id": 1e20}, 0, "out of range"},
+		{"string that rounds to whole", map[string]any{"id": "12.9999999999999999"}, 0, "whole number"},
+		{"large numeric string", map[string]any{"id": "99999999999"}, 0, "out of range"},
+		{"not a number", map[string]any{"id": "twelve"}, 0, "must be a whole number"},
+		{"boolean", map[string]any{"id": true}, 0, "must be a number"},
+		{"null", map[string]any{"id": nil}, 0, "Parameter 'id' is required"},
+		{"missing", map[string]any{}, 0, "Parameter 'id' is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req mcp.CallToolRequest
+			req.Params.Arguments = tc.args
+			got, err := requireID(req, "id")
+			if tc.wantErr == "" {
+				if err != nil || got != tc.want {
+					t.Errorf("requireID = %d, %v; want %d, nil", got, err, tc.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("requireID = %d, %v; want an error containing %q", got, err, tc.wantErr)
+			}
+		})
+	}
 }

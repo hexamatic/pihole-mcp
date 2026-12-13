@@ -2,10 +2,14 @@ package tools
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/mark3labs/mcp-go/mcp"
 )
 
 // Length caps for user-supplied free-form strings. Sized to match upstream
@@ -220,4 +224,70 @@ func checkDomainTypeKind(t, k string) error {
 		return err
 	}
 	return checkEnum("kind", k, domainKinds)
+}
+
+// argText renders a tool argument for an error message: a string quoted, so
+// an empty or blank one is visible, and anything else as JSON would print it.
+func argText(v any) string {
+	if s, ok := v.(string); ok {
+		return strconv.Quote(s)
+	}
+	return fmt.Sprint(v)
+}
+
+// wholeNumberArg reads an optional whole-number argument. given is false when
+// the argument is absent or JSON null, which some clients send for an
+// optional argument they were not given.
+//
+// mcp-go's GetInt and RequireInt truncate a JSON number toward zero, so 12.9
+// read as 12 and -0.5 as 0. Where the number names a record, that addressed
+// one the caller never named, and input schema validation is off (see
+// internal/server), so nothing upstream catches it. A number given as a
+// string is accepted, as RequireInt accepted it, but held to the same rule.
+func wholeNumberArg(req mcp.CallToolRequest, key string) (n int, given bool, err error) {
+	raw, ok := req.GetArguments()[key]
+	if !ok || raw == nil {
+		return 0, false, nil
+	}
+	var f float64
+	switch v := raw.(type) {
+	case float64:
+		f = v
+	case int:
+		f = float64(v)
+	case string:
+		// Parsed as an integer, as RequireInt did: through a float,
+		// "12.9999999999999999" rounds to 13 and passes as whole.
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return 0, true, fmt.Errorf("%s must be a whole number (got %s)", key, argText(raw))
+		}
+		f = float64(n)
+	default:
+		return 0, true, fmt.Errorf("%s must be a number (got %s)", key, argText(raw))
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
+		return 0, true, fmt.Errorf("%s must be a whole number (got %s)", key, argText(raw))
+	}
+	if math.Abs(f) > math.MaxInt32 {
+		return 0, true, fmt.Errorf("%s is out of range (got %s)", key, argText(raw))
+	}
+	return int(f), true, nil
+}
+
+// requireID reads the record ID a destructive tool acts on: a whole number,
+// 0 or more. Use it in place of RequireInt for any ID that goes into a
+// request, and surface its error, which says what was wrong with the value.
+func requireID(req mcp.CallToolRequest, key string) (int, error) {
+	id, given, err := wholeNumberArg(req, key)
+	if err != nil {
+		return 0, err
+	}
+	if !given {
+		return 0, fmt.Errorf("Parameter '%s' is required", key) //nolint:staticcheck // user-facing tool error text, not a Go error convention
+	}
+	if id < 0 {
+		return 0, fmt.Errorf("%s must not be negative (got %d)", key, id)
+	}
+	return id, nil
 }

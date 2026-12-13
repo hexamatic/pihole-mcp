@@ -301,12 +301,10 @@ func networkDeleteDeviceHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		id, err := req.RequireInt("id")
+		id, err := requireID(req, "id")
 		if err != nil {
-			return mcp.NewToolResultError("Parameter 'id' is required. Use pihole_network_devices to find the ID."), nil
-		}
-		if id < 0 {
-			return mcp.NewToolResultError(fmt.Sprintf("id must not be negative (got %d)", id)), nil
+			return mcp.NewToolResultError(withAdvice(err.Error(),
+				"Nothing was deleted. Use pihole_network_devices to find the ID.")), nil
 		}
 
 		if err := c.Delete(ctx, fmt.Sprintf("/network/devices/%d", id)); err != nil {

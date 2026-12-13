@@ -274,12 +274,10 @@ func infoDismissMessageHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		id, err := req.RequireInt("id")
+		id, err := requireID(req, "id")
 		if err != nil {
-			return mcp.NewToolResultError("id is required — call pihole_info_messages to list the message IDs"), nil
-		}
-		if id < 0 {
-			return mcp.NewToolResultError(fmt.Sprintf("id must not be negative (got %d)", id)), nil
+			return mcp.NewToolResultError(withAdvice(err.Error(),
+				"Nothing was dismissed. Call pihole_info_messages to list the message IDs.")), nil
 		}
 
 		if err := c.Delete(ctx, fmt.Sprintf("/info/messages/%d", id)); err != nil {
