@@ -256,10 +256,13 @@ func wholeNumberArg(req mcp.CallToolRequest, key string) (n int, given bool, err
 	case int:
 		f = float64(v)
 	case string:
-		f, err = strconv.ParseFloat(strings.TrimSpace(v), 64)
+		// Parsed as an integer, as RequireInt did: through a float,
+		// "12.9999999999999999" rounds to 13 and passes as whole.
+		n, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil {
-			return 0, true, fmt.Errorf("%s must be a number (got %s)", key, argText(raw))
+			return 0, true, fmt.Errorf("%s must be a whole number (got %s)", key, argText(raw))
 		}
+		f = float64(n)
 	default:
 		return 0, true, fmt.Errorf("%s must be a number (got %s)", key, argText(raw))
 	}
