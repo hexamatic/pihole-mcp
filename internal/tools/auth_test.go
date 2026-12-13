@@ -1,8 +1,11 @@
 package tools
 
 import (
+	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/hexamatic/pihole-mcp/internal/pihole"
 )
 
 func TestAuthSessions_Normal(t *testing.T) {
@@ -184,5 +187,45 @@ func TestAuthSessions_MarksThisServersSessionFromTheRealFixture(t *testing.T) {
 	text := callTool(t, authSessionsHandler, c, nil)
 	if !strings.Contains(text, "(current)") {
 		t.Errorf("the captured response marks one session current_session, so one line should say (current), got:\n%s", text)
+	}
+}
+
+// FTL v6.9 refuses to list or end sessions for an application password without
+// webserver.api.app_sudo. Both bodies are as captured from pihole/pihole:2026.11.0.
+// Before v0.10.1 the reply blamed configuration changes, which an app password
+// may well be allowed to make, and never said the session tools were the problem.
+func TestAuthSessions_AppPasswordOnFTL69ExplainsAppSudo(t *testing.T) {
+	cases := []struct {
+		name    string
+		message string
+		hint    string
+		call    func(*pihole.Client) string
+	}{
+		{"list", "Unable to list sessions",
+			"App sessions without webserver.api.app_sudo and CLI sessions cannot list sessions",
+			func(c *pihole.Client) string { return callToolExpectError(t, authSessionsHandler, c, nil) }},
+		{"revoke", "Unable to list sessions",
+			"App sessions without webserver.api.app_sudo and CLI sessions cannot list sessions",
+			func(c *pihole.Client) string {
+				return callToolExpectError(t, authRevokeSessionHandler, c, map[string]any{"id": 3.0})
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestClient(t, piholeErrorServer(http.StatusForbidden, "forbidden", tc.message, tc.hint))
+			text := tc.call(c)
+			for _, want := range []string{
+				"list or end API sessions", "webserver.api.app_sudo", "admin password",
+				"Settings > Web Interface / API", "also lets it change settings", "PIHOLE_<n>_PASSWORD",
+				"two-factor authentication is off",
+			} {
+				if !strings.Contains(text, want) {
+					t.Errorf("reply should mention %q, got: %s", want, text)
+				}
+			}
+			if strings.Contains(text, "read settings but not change them") {
+				t.Errorf("reply still gives the configuration explanation for a sessions refusal: %s", text)
+			}
+		})
 	}
 }

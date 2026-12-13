@@ -390,3 +390,36 @@ func TestClient_RedirectErrorKeepsAProxyPrefix(t *testing.T) {
 		t.Errorf("err = %v, want the proxy prefix kept", err)
 	}
 }
+
+// FTL v6.9 refuses to list or end sessions for an application password
+// without webserver.api.app_sudo (GHSA-x6xh-vxcm-g8rm). The bodies below were
+// captured from pihole/pihole:2026.11.0 (FTL v6.9) on 13 December 2026. The
+// configuration refusal names app_sudo too, and its hint says "app session",
+// so it must not be mistaken for a sessions refusal.
+func TestForbiddenError_SessionsRestricted(t *testing.T) {
+	cases := []struct {
+		name, message, hint string
+		appSudo, sessions   bool
+	}{
+		{"list sessions v6.9", "Unable to list sessions",
+			"App sessions without webserver.api.app_sudo and CLI sessions cannot list sessions", true, true},
+		{"delete session v6.9", "Unable to delete session",
+			"App sessions without webserver.api.app_sudo and CLI sessions cannot delete sessions", true, true},
+		{"config write", "Unable to change configuration (read-only)",
+			"The current app session is not allowed to modify Pi-hole config settings (webserver.api.app_sudo is false)", true, false},
+		{"export", "refused",
+			"The current app session is not allowed to export Pi-hole config settings (webserver.api.app_sudo is false)", true, false},
+		{"unrelated 403", "Forbidden", "", false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &ForbiddenError{&APIError{StatusCode: http.StatusForbidden, Key: "forbidden", Message: tc.message, Hint: tc.hint}}
+			if got := e.AppSudoRequired(); got != tc.appSudo {
+				t.Errorf("AppSudoRequired() = %v, want %v", got, tc.appSudo)
+			}
+			if got := e.SessionsRestricted(); got != tc.sessions {
+				t.Errorf("SessionsRestricted() = %v, want %v", got, tc.sessions)
+			}
+		})
+	}
+}

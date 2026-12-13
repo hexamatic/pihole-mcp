@@ -63,6 +63,24 @@ func (e *ForbiddenError) AppSudoRequired() bool {
 	return strings.Contains(e.Hint, "app_sudo") || strings.Contains(e.Message, "app_sudo")
 }
 
+// SessionsRestricted reports whether Pi-hole refused to list or end API
+// sessions because the session uses an application password without
+// webserver.api.app_sudo. FTL v6.9 added that restriction (GHSA-x6xh-vxcm-g8rm)
+// and answers both GET /auth/sessions and DELETE /auth/session/{id} with 403,
+// "Unable to list sessions" or "Unable to delete session", and a hint naming
+// app_sudo. Every other app_sudo refusal is about configuration or backups,
+// which is why this is told apart: the advice for one is wrong for the other.
+// The match is on FTL's wording for the session operations, not on the word
+// "session" alone, because the configuration refusal's hint says "app session"
+// too.
+func (e *ForbiddenError) SessionsRestricted() bool {
+	if !e.AppSudoRequired() {
+		return false
+	}
+	text := strings.ToLower(e.Message + " " + e.Hint)
+	return strings.Contains(text, "list sessions") || strings.Contains(text, "delete session")
+}
+
 // RateLimitError is returned for a 429 that is expected to clear on its own.
 // In practice this is FTL's failed-login brute-force limiter, which decays
 // within seconds, so it is safe to retry.
@@ -82,9 +100,12 @@ func (e *SessionLimitError) Error() string {
 	return "pi-hole rejected the login: its API session pool is full. " +
 		"Pi-hole allows a limited number of concurrent API sessions (webserver.api.max_sessions, default 16) " +
 		"and every client that logs in — the web interface, PADD, other integrations — takes a seat. " +
-		"To fix: raise webserver.api.max_sessions, or free a seat by listing sessions with the " +
-		"pihole_auth_sessions tool and revoking an idle one with pihole_auth_revoke_session. " +
-		"Seats also release themselves once webserver.session.timeout elapses (default 30 minutes)."
+		"This server cannot list or end sessions itself until it can log in. To fix: raise " +
+		"webserver.api.max_sessions above its current value on the Pi-hole (for example " +
+		"`pihole-FTL --config webserver.api.max_sessions 32` if it is still at the default of 16), " +
+		"end idle sessions from a web interface that is already logged in (Settings > Web Interface / API, " +
+		"Currently active sessions), or wait for them to expire once webserver.session.timeout elapses " +
+		"(default 30 minutes)."
 }
 
 // loginError marks a failure that happened while establishing a session, rather
