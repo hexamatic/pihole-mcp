@@ -57,11 +57,18 @@ type Advisory struct {
 }
 
 // ftlAdvisories are the security advisories published for pi-hole/FTL, as
-// listed by GitHub's advisory API on 2 November 2026, newest fix first. A
+// listed by GitHub's advisory API on 13 December 2026, newest fix first. A
 // Pi-hole running a release before an advisory's FixedIn is affected by it.
 // The list is extended when FTL publishes more; a release that fixes them
 // all simply matches none.
 var ftlAdvisories = []Advisory{
+	{"GHSA-87wp-wm3p-8cxm", "low", FTLVersion{6, 9, 0}, "webserver.acl IPv4 entries never match IPv4 clients on a dual-stack webserver.port listener"},
+	{"GHSA-9hh4-j8jf-6c96", "low", FTLVersion{6, 9, 0}, "Teleporter v5 import frees a live config array in place while API readers copy it (use-after-free)"},
+	{"GHSA-9mh9-95wj-4w4q", "low", FTLVersion{6, 9, 0}, "authenticated crash: the dnsmasq cache is walked from a web worker while a hosts reload frees the old hash table"},
+	{"GHSA-cg4p-5r3r-m54p", "low", FTLVersion{6, 9, 0}, "a password change through pihole-FTL --config is silently undone by a concurrent API config write, old password and sessions stay valid"},
+	{"GHSA-fj2f-pgf2-j888", "low", FTLVersion{6, 9, 0}, "queries recorded at misc.privacylevel 3 can reach the long-term database when the level is lowered"},
+	{"GHSA-pj9m-9623-2g75", "high", FTLVersion{6, 9, 0}, "validate_filepath regression leads to admin RCE"},
+	{"GHSA-x6xh-vxcm-g8rm", "low", FTLVersion{6, 9, 0}, "Limited sessions (app-password without app_sudo, and CLI) can enumerate all sessions and terminate any session including a full admin's"},
 	{"GHSA-2h7g-g549-hf74", "high", FTLVersion{6, 8, 0}, "Authenticated File Read and Fix Bypass"},
 	{"GHSA-322h-f873-hp54", "low", FTLVersion{6, 8, 0}, "Any website can read and change a Pi-hole v6 without a password through a LAN user's browser (CORS '*' + CSRF + DNS rebinding)"},
 	{"GHSA-8fc6-q9x4-892v", "medium", FTLVersion{6, 8, 0}, "Unauthenticated CHAOS/TXT DNS queries overflow pihole-FTL's shared stat buffer (DNS denial of service)"},
