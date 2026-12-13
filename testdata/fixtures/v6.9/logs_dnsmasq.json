@@ -1,0 +1,473 @@
+{
+  "file": "/var/log/pihole/pihole.log",
+  "log": [
+    {
+      "message": "started, version pi-hole-v2.93+42 cachesize 10000",
+      "prio": null,
+      "timestamp": 1797159218.8781567
+    },
+    {
+      "message": "compile time options: IPv6 GNU-getopt no-DBus no-UBus no-i18n IDN2 DHCP DHCPv6 Lua TFTP no-conntrack ipset no-nftset auth DNSSEC loop-detect inotify dumpfile",
+      "prio": null,
+      "timestamp": 1797159218.8781939
+    },
+    {
+      "message": "using nameserver 8.8.8.8#53",
+      "prio": null,
+      "timestamp": 1797159218.8781993
+    },
+    {
+      "message": "using nameserver 8.8.4.4#53",
+      "prio": null,
+      "timestamp": 1797159218.8782012
+    },
+    {
+      "message": "using only locally-known addresses for onion",
+      "prio": null,
+      "timestamp": 1797159218.8782036
+    },
+    {
+      "message": "using only locally-known addresses for bind",
+      "prio": null,
+      "timestamp": 1797159218.878206
+    },
+    {
+      "message": "using only locally-known addresses for invalid",
+      "prio": null,
+      "timestamp": 1797159218.8782082
+    },
+    {
+      "message": "using only locally-known addresses for test",
+      "prio": null,
+      "timestamp": 1797159218.87821
+    },
+    {
+      "message": "using only locally-known addresses for pi.hole",
+      "prio": null,
+      "timestamp": 1797159218.8782117
+    },
+    {
+      "message": "using only locally-known addresses for lan",
+      "prio": null,
+      "timestamp": 1797159218.8782141
+    },
+    {
+      "message": "using only locally-known addresses for internal",
+      "prio": null,
+      "timestamp": 1797159218.8782165
+    },
+    {
+      "message": "using only locally-known addresses for home.arpa",
+      "prio": null,
+      "timestamp": 1797159218.8782184
+    },
+    {
+      "message": "read /etc/hosts - 9 names",
+      "prio": null,
+      "timestamp": 1797159218.87847
+    },
+    {
+      "message": "read /etc/pihole/hosts/custom.list - 0 names",
+      "prio": null,
+      "timestamp": 1797159218.8785546
+    },
+    {
+      "message": "query[A] github.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.4351628
+    },
+    {
+      "message": "forwarded github.com to 8.8.8.8",
+      "prio": null,
+      "timestamp": 1797159247.43736
+    },
+    {
+      "message": "forwarded github.com to 8.8.4.4",
+      "prio": null,
+      "timestamp": 1797159247.4374576
+    },
+    {
+      "message": "reply github.com is 4.195.217.80",
+      "prio": null,
+      "timestamp": 1797159247.4747345
+    },
+    {
+      "message": "query[A] github.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.5304954
+    },
+    {
+      "message": "cached github.com is 4.195.217.80",
+      "prio": null,
+      "timestamp": 1797159247.5305569
+    },
+    {
+      "message": "query[A] github.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.5828812
+    },
+    {
+      "message": "cached github.com is 4.195.217.80",
+      "prio": null,
+      "timestamp": 1797159247.5829096
+    },
+    {
+      "message": "query[A] github.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.6325777
+    },
+    {
+      "message": "cached github.com is 4.195.217.80",
+      "prio": null,
+      "timestamp": 1797159247.6325996
+    },
+    {
+      "message": "query[A] cloudflare.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.681339
+    },
+    {
+      "message": "forwarded cloudflare.com to 8.8.8.8",
+      "prio": null,
+      "timestamp": 1797159247.6816821
+    },
+    {
+      "message": "reply cloudflare.com is 104.16.133.229",
+      "prio": null,
+      "timestamp": 1797159247.7283781
+    },
+    {
+      "message": "reply cloudflare.com is 104.16.132.229",
+      "prio": null,
+      "timestamp": 1797159247.7284014
+    },
+    {
+      "message": "query[A] cloudflare.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.782409
+    },
+    {
+      "message": "cached cloudflare.com is 104.16.133.229",
+      "prio": null,
+      "timestamp": 1797159247.7824464
+    },
+    {
+      "message": "cached cloudflare.com is 104.16.132.229",
+      "prio": null,
+      "timestamp": 1797159247.7824521
+    },
+    {
+      "message": "query[A] cloudflare.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.8323591
+    },
+    {
+      "message": "cached cloudflare.com is 104.16.132.229",
+      "prio": null,
+      "timestamp": 1797159247.8323863
+    },
+    {
+      "message": "cached cloudflare.com is 104.16.133.229",
+      "prio": null,
+      "timestamp": 1797159247.8323953
+    },
+    {
+      "message": "query[A] google.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.8811312
+    },
+    {
+      "message": "forwarded google.com to 8.8.8.8",
+      "prio": null,
+      "timestamp": 1797159247.8812923
+    },
+    {
+      "message": "reply google.com is 192.178.187.139",
+      "prio": null,
+      "timestamp": 1797159247.9160695
+    },
+    {
+      "message": "reply google.com is 192.178.187.101",
+      "prio": null,
+      "timestamp": 1797159247.9160924
+    },
+    {
+      "message": "reply google.com is 192.178.187.102",
+      "prio": null,
+      "timestamp": 1797159247.9160976
+    },
+    {
+      "message": "reply google.com is 192.178.187.100",
+      "prio": null,
+      "timestamp": 1797159247.9161038
+    },
+    {
+      "message": "reply google.com is 192.178.187.138",
+      "prio": null,
+      "timestamp": 1797159247.91611
+    },
+    {
+      "message": "reply google.com is 192.178.187.113",
+      "prio": null,
+      "timestamp": 1797159247.9161136
+    },
+    {
+      "message": "query[PTR] 1.0.0.127.in-addr.arpa from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.9251149
+    },
+    {
+      "message": "/etc/hosts 127.0.0.1 is localhost",
+      "prio": null,
+      "timestamp": 1797159247.9252341
+    },
+    {
+      "message": "query[PTR] 8.8.8.8.in-addr.arpa from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.9253595
+    },
+    {
+      "message": "forwarded 8.8.8.8.in-addr.arpa to 8.8.8.8",
+      "prio": null,
+      "timestamp": 1797159247.9257863
+    },
+    {
+      "message": "reply 8.8.8.8 is dns.google",
+      "prio": null,
+      "timestamp": 1797159247.9582431
+    },
+    {
+      "message": "query[A] google.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159247.9654849
+    },
+    {
+      "message": "cached google.com is 192.178.187.139",
+      "prio": null,
+      "timestamp": 1797159247.9655073
+    },
+    {
+      "message": "cached google.com is 192.178.187.101",
+      "prio": null,
+      "timestamp": 1797159247.9655111
+    },
+    {
+      "message": "cached google.com is 192.178.187.102",
+      "prio": null,
+      "timestamp": 1797159247.9655135
+    },
+    {
+      "message": "cached google.com is 192.178.187.100",
+      "prio": null,
+      "timestamp": 1797159247.9655156
+    },
+    {
+      "message": "cached google.com is 192.178.187.138",
+      "prio": null,
+      "timestamp": 1797159247.9655178
+    },
+    {
+      "message": "cached google.com is 192.178.187.113",
+      "prio": null,
+      "timestamp": 1797159247.96552
+    },
+    {
+      "message": "query[A] wikipedia.org from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.013653
+    },
+    {
+      "message": "forwarded wikipedia.org to 8.8.8.8",
+      "prio": null,
+      "timestamp": 1797159248.0138071
+    },
+    {
+      "message": "reply wikipedia.org is 103.102.166.224",
+      "prio": null,
+      "timestamp": 1797159248.0475452
+    },
+    {
+      "message": "query[A] wikipedia.org from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.0975072
+    },
+    {
+      "message": "cached wikipedia.org is 103.102.166.224",
+      "prio": null,
+      "timestamp": 1797159248.0975425
+    },
+    {
+      "message": "query[A] debian.org from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.14522
+    },
+    {
+      "message": "forwarded debian.org to 8.8.8.8",
+      "prio": null,
+      "timestamp": 1797159248.1453822
+    },
+    {
+      "message": "reply debian.org is 151.101.66.132",
+      "prio": null,
+      "timestamp": 1797159248.1773832
+    },
+    {
+      "message": "reply debian.org is 151.101.130.132",
+      "prio": null,
+      "timestamp": 1797159248.1774013
+    },
+    {
+      "message": "reply debian.org is 151.101.194.132",
+      "prio": null,
+      "timestamp": 1797159248.1774044
+    },
+    {
+      "message": "reply debian.org is 151.101.2.132",
+      "prio": null,
+      "timestamp": 1797159248.1774118
+    },
+    {
+      "message": "query[A] archlinux.org from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.2262695
+    },
+    {
+      "message": "forwarded archlinux.org to 8.8.8.8",
+      "prio": null,
+      "timestamp": 1797159248.2264318
+    },
+    {
+      "message": "reply archlinux.org is 209.126.35.79",
+      "prio": null,
+      "timestamp": 1797159248.5742505
+    },
+    {
+      "message": "query[A] doubleclick.net from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.6263752
+    },
+    {
+      "message": "gravity blocked doubleclick.net is 0.0.0.0",
+      "prio": null,
+      "timestamp": 1797159248.6264956
+    },
+    {
+      "message": "query[A] doubleclick.net from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.6771693
+    },
+    {
+      "message": "gravity blocked doubleclick.net is 0.0.0.0",
+      "prio": null,
+      "timestamp": 1797159248.6771994
+    },
+    {
+      "message": "query[A] doubleclick.net from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.724283
+    },
+    {
+      "message": "gravity blocked doubleclick.net is 0.0.0.0",
+      "prio": null,
+      "timestamp": 1797159248.7243056
+    },
+    {
+      "message": "query[A] google-analytics.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.7692161
+    },
+    {
+      "message": "gravity blocked google-analytics.com is 0.0.0.0",
+      "prio": null,
+      "timestamp": 1797159248.769311
+    },
+    {
+      "message": "query[A] google-analytics.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.8175387
+    },
+    {
+      "message": "gravity blocked google-analytics.com is 0.0.0.0",
+      "prio": null,
+      "timestamp": 1797159248.8175824
+    },
+    {
+      "message": "query[A] googleadservices.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.8628855
+    },
+    {
+      "message": "gravity blocked googleadservices.com is 0.0.0.0",
+      "prio": null,
+      "timestamp": 1797159248.8629582
+    },
+    {
+      "message": "query[A] ads.yahoo.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.9068763
+    },
+    {
+      "message": "gravity blocked ads.yahoo.com is 0.0.0.0",
+      "prio": null,
+      "timestamp": 1797159248.9069679
+    },
+    {
+      "message": "query[A] adservice.google.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159248.9584696
+    },
+    {
+      "message": "gravity blocked adservice.google.com is 0.0.0.0",
+      "prio": null,
+      "timestamp": 1797159248.9585657
+    },
+    {
+      "message": "query[AAAA] github.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159249.0046344
+    },
+    {
+      "message": "forwarded github.com to 8.8.8.8",
+      "prio": null,
+      "timestamp": 1797159249.0047846
+    },
+    {
+      "message": "reply github.com is NODATA-IPv6",
+      "prio": null,
+      "timestamp": 1797159249.0343904
+    },
+    {
+      "message": "query[AAAA] cloudflare.com from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159249.08242
+    },
+    {
+      "message": "forwarded cloudflare.com to 8.8.8.8",
+      "prio": null,
+      "timestamp": 1797159249.0825853
+    },
+    {
+      "message": "reply cloudflare.com is 2606:4700::6810:84e5",
+      "prio": null,
+      "timestamp": 1797159249.1328511
+    },
+    {
+      "message": "reply cloudflare.com is 2606:4700::6810:85e5",
+      "prio": null,
+      "timestamp": 1797159249.1328888
+    },
+    {
+      "message": "query[A] this-domain-does-not-exist.invalid from 127.0.0.1",
+      "prio": null,
+      "timestamp": 1797159249.1803219
+    },
+    {
+      "message": "config this-domain-does-not-exist.invalid is NXDOMAIN",
+      "prio": null,
+      "timestamp": 1797159249.18041
+    }
+  ],
+  "nextID": 93,
+  "pid": 188,
+  "took": 0.00012564659118652344
+}
