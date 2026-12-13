@@ -133,8 +133,11 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 		// Input schema validation is off, so the enum on mode is advice, and
 		// anything that was not exactly "plan" used to run a live import.
+		// Only a mode left out means apply. An explicit null is refused with
+		// the rest: this is the one tool here that replaces a Pi-hole's
+		// configuration, so it does not guess.
 		mode := "apply"
-		if v, given := req.GetArguments()["mode"]; given && v != nil {
+		if v, given := req.GetArguments()["mode"]; given {
 			s, ok := v.(string)
 			if !ok {
 				s = argText(v)

@@ -281,7 +281,7 @@ func TestTeleporterImport_UnknownModeImportsNothing(t *testing.T) {
 		t.Fatalf("writing test backup: %v", err)
 	}
 
-	for _, mode := range []any{"pland", "Plan", "", true, 1.0} {
+	for _, mode := range []any{"pland", "Plan", "", true, 1.0, nil} {
 		t.Run(fmt.Sprintf("%#v", mode), func(t *testing.T) {
 			h := piholeHandler(map[string]any{
 				"/teleporter": map[string]any{"processed": []any{"config", "gravity"}, "took": 0.1},
