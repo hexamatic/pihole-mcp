@@ -88,7 +88,7 @@ func main() {
 func newRegistry(cfg *config.Config) *pihole.Registry {
 	instances := make([]pihole.InstanceConfig, len(cfg.Instances))
 	for i, ic := range cfg.Instances {
-		instances[i] = pihole.InstanceConfig{Name: ic.Name, URL: ic.URL, Password: ic.Password}
+		instances[i] = pihole.InstanceConfig{Name: ic.Name, URL: ic.URL, Password: ic.Password, CustomHeaders: ic.CustomHeaders}
 	}
 	return pihole.NewRegistry(instances,
 		pihole.WithTimeout(cfg.RequestTimeout),
