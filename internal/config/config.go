@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -78,6 +79,13 @@ type InstanceConfig struct {
 
 	// Password is the admin password or application password for the Pi-hole API.
 	Password string
+
+	// CustomHeaders are extra headers attached to every request to this
+	// instance, including the login. Used for reverse proxies in front of
+	// Pi-hole (Authentik, Authelia, nginx auth_request) that authenticate the
+	// server itself, e.g. Authorization or X-Proxy-Authorization. Nil when
+	// unset.
+	CustomHeaders http.Header
 }
 
 // Config holds the Pi-hole MCP server configuration.
@@ -389,7 +397,83 @@ func loadInstance(prefix, name string) (InstanceConfig, error) {
 	if !ok {
 		return InstanceConfig{}, fmt.Errorf("%s_PASSWORD is required (set to empty string for no-password Pi-hole instances)", prefix)
 	}
-	return InstanceConfig{Name: name, URL: rawURL, Password: pw}, nil
+	headers, err := loadCustomHeaders(prefix)
+	if err != nil {
+		return InstanceConfig{}, err
+	}
+	return InstanceConfig{Name: name, URL: rawURL, Password: pw, CustomHeaders: headers}, nil
+}
+
+// loadCustomHeaders reads <prefix>_CUSTOM_HEADERS, or <prefix>_CUSTOM_HEADERS_FILE
+// when the inline variable is unset, into an http.Header: the single instance
+// reads "PIHOLE_CUSTOM_HEADERS" and "PIHOLE_CUSTOM_HEADERS_FILE"; a numbered
+// instance reads "PIHOLE_<n>_CUSTOM_HEADERS" and "PIHOLE_<n>_CUSTOM_HEADERS_FILE".
+// Entries are "Name: value" pairs separated by newlines or semicolons; a value
+// may itself contain colons, as a Basic-auth credential does, because only the
+// first colon separates name from value.
+func loadCustomHeaders(prefix string) (http.Header, error) {
+	inline, inlineSet := os.LookupEnv(prefix + "_CUSTOM_HEADERS")
+	path, pathSet := os.LookupEnv(prefix + "_CUSTOM_HEADERS_FILE")
+	if inlineSet && pathSet {
+		return nil, fmt.Errorf("set either %s_CUSTOM_HEADERS or %s_CUSTOM_HEADERS_FILE, not both", prefix, prefix)
+	}
+	var raw string
+	switch {
+	case pathSet:
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q could not be read: %w", prefix, path, err)
+		}
+		raw = string(content)
+	case inlineSet:
+		raw = inline
+	default:
+		return nil, nil
+	}
+
+	header := http.Header{}
+	for _, entry := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == ';' }) {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		name, value, found := strings.Cut(entry, ":")
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+		if !found || name == "" {
+			return nil, fmt.Errorf("%s_CUSTOM_HEADERS entry %q is not a \"Name: value\" pair", prefix, entry)
+		}
+		if !validHeaderName(name) {
+			return nil, fmt.Errorf("%s_CUSTOM_HEADERS entry %q has an invalid header name", prefix, entry)
+		}
+		key := http.CanonicalHeaderKey(name)
+		// Headers the transport owns would break the request itself, and
+		// X-FTL-SID is set per request from the login session.
+		for _, managed := range []string{"Host", "Content-Length", "Connection", "X-FTL-SID"} {
+			if strings.EqualFold(name, managed) {
+				return nil, fmt.Errorf("%s_CUSTOM_HEADERS cannot set %s; it is managed by the server", prefix, managed)
+			}
+		}
+		header.Set(key, value)
+	}
+	if len(header) == 0 {
+		return nil, nil
+	}
+	return header, nil
+}
+
+// validHeaderName reports whether name is a valid RFC 9110 header name: a
+// non-empty run of token characters only.
+func validHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("!#$%&'*+-.^_`|~", r) {
+			return false
+		}
+	}
+	return true
 }
 
 // parseList splits a comma-separated environment value, trimming each entry and

@@ -22,6 +22,11 @@ func (c *Client) login(ctx context.Context) error {
 		return fmt.Errorf("creating auth request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for name, values := range c.customHeaders {
+		for _, v := range values {
+			req.Header.Add(name, v)
+		}
+	}
 
 	resp, err := send(c.httpClient, req)
 	if err != nil {

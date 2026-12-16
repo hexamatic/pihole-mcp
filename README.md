@@ -165,10 +165,35 @@ It exits non-zero if any instance fails, and prints what to change. It also warn
 | `PIHOLE_TRUSTED_PROXIES` | No | - | Comma-separated IPs or CIDR blocks whose `X-Forwarded-For` the rate limiter believes. Unset means the header is ignored. |
 | `PIHOLE_BACKUP_DIR` | No | - | Absolute path of an existing directory to keep teleporter backups in. When set, `pihole_teleporter_export` writes only inside it and `pihole_teleporter_import` reads only from it, and the server never removes anything there. Unset, backups go to the system temp directory by default, where the server removes its own after a day, and any absolute path is accepted. |
 | `PIHOLE_TLS_SKIP_VERIFY` | No | `false` | Disable TLS certificate verification for Pi-hole connections. Only for instances serving self-signed certificates. A trusted certificate is preferable where possible. |
+| `PIHOLE_CUSTOM_HEADERS` | No | - | Extra headers attached to every request, including the login — for Pi-hole instances behind an authenticating reverse proxy (Authentik, Authelia, nginx `auth_request`). Newline- or semicolon-separated `Name: value` pairs. See [Custom headers](#custom-headers-reverse-proxy-authentication). |
+| `PIHOLE_CUSTOM_HEADERS_FILE` | No | - | Path to a file holding the same `Name: value` pairs, so credentials stay out of `ps`. Mutually exclusive with `PIHOLE_CUSTOM_HEADERS`. |
 | `TZ` | No | System timezone (UTC in Docker) | IANA timezone for rendered timestamps (e.g. `Australia/Adelaide`). Timezone data is embedded in the binary, so this works in the Docker image out of the box. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | No | - | OpenTelemetry collector endpoint. Setting it enables tracing; ignored in slim builds. |
 
 Application passwords are recommended for automation: they bypass TOTP 2FA and can be revoked independently.
+
+### Custom headers (reverse-proxy authentication)
+
+When Pi-hole sits behind a reverse proxy that authenticates callers itself — Authentik, Authelia, nginx `auth_request` — the proxy forwards a header such as `Authorization` or `X-Proxy-Authorization` and refuses any request without it. Set `PIHOLE_CUSTOM_HEADERS` to have the MCP server attach such headers to every request, the login included:
+
+```json
+{
+  "PIHOLE_URL": "https://pi.hole",
+  "PIHOLE_PASSWORD": "your-password",
+  "PIHOLE_CUSTOM_HEADERS": "X-Proxy-Authorization: Basic dXNlcjpwYXNz"
+}
+```
+
+Entries are `Name: value` pairs separated by newlines or semicolons; a value may itself contain colons, as a Basic-auth credential does, because only the first colon separates name from value. Prefer `PIHOLE_CUSTOM_HEADERS_FILE` with a mounted secret when the value is a credential, so it stays out of `ps` and the container inspection. For an Authentik service account, the header is usually:
+
+```json
+{
+  "PIHOLE_CUSTOM_HEADERS": "Authorization: Basic <base64 of the service-account credentials>"
+}
+```
+
+`Host`, `Content-Length`, `Connection` and `X-FTL-SID` are managed by the server and rejected at startup. `PIHOLE_PASSWORD` is still required: the proxy header authenticates the server to the proxy, the Pi-hole password authenticates it to Pi-hole. Set `PIHOLE_PASSWORD` to an empty string if the Pi-hole itself runs without a password.
+
 
 `PIHOLE_HTTP_AUTH_TOKEN`, `PIHOLE_HTTP_AUTH_TOKEN_FILE`, `PIHOLE_RATE_LIMIT`, `PIHOLE_ALLOWED_ORIGINS` and `PIHOLE_TRUSTED_PROXIES` only apply to the `http` and `sse` transports; stdio is a single-process, single-user channel by definition and isn't gated. See [Security](#security-http-and-sse-transports) before exposing either transport beyond loopback.
 
@@ -218,6 +243,7 @@ To manage more than one Pi-hole, configure numbered instances instead of `PIHOLE
 | `PIHOLE_1_URL`, `PIHOLE_2_URL`, … | Yes | Base URL of each instance (contiguous from 1) |
 | `PIHOLE_1_PASSWORD`, `PIHOLE_2_PASSWORD`, … | Yes | Password for the matching instance |
 | `PIHOLE_1_NAME`, `PIHOLE_2_NAME`, … | No | Friendly name (default `instance-1`, `instance-2`, …) |
+| `PIHOLE_1_CUSTOM_HEADERS`, `PIHOLE_2_CUSTOM_HEADERS`, … | No | Per-instance custom headers, same `Name: value` format as `PIHOLE_CUSTOM_HEADERS`. `PIHOLE_<n>_CUSTOM_HEADERS_FILE` also exists. |
 
 ```json
 {
