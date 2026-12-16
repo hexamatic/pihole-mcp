@@ -8,6 +8,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+### Added
+
+- **Custom headers for a Pi-hole behind an authenticating reverse proxy.** Users who do not use Pi-hole's own authentication but reach it through a proxy that authenticates callers itself — Authentik, Authelia, nginx `auth_request` — could not get the server past the proxy. `PIHOLE_CUSTOM_HEADERS` (or `PIHOLE_CUSTOM_HEADERS_FILE`, and `PIHOLE_<n>_CUSTOM_HEADERS` / `PIHOLE_<n>_CUSTOM_HEADERS_FILE` per numbered instance) attaches extra headers, such as an Authentik service account's `Authorization: Basic …`, to every request including the login. Entries are `Name: value` pairs separated by newlines or semicolons; `Host`, `Content-Length`, `Connection` and `X-FTL-SID` are refused at startup.
+
 ## [v0.10.1] - 2026-12-13
 
 ### Highlights
