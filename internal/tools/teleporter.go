@@ -225,6 +225,21 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			mode = s
 		}
 
+		// Every flag is read before anything else happens, and one that is not
+		// true or false refuses the import: each defaults to true, so reading it
+		// as the default would widen what the import replaces.
+		var importConfig, importGravity, importDHCP, takeSnapshot bool
+		for _, flag := range []struct {
+			name string
+			dst  *bool
+		}{{"config", &importConfig}, {"gravity", &importGravity}, {"dhcp_leases", &importDHCP}, {"snapshot", &takeSnapshot}} {
+			v, err := boolArg(req, flag.name, true)
+			if err != nil {
+				return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was imported.")), nil
+			}
+			*flag.dst = v
+		}
+
 		filePath, err := req.RequireString("file_path")
 		if err != nil {
 			return mcp.NewToolResultError("Parameter 'file_path' is required"), nil
@@ -234,10 +249,6 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return mcp.NewToolResultError("Invalid file_path: " + err.Error()), nil
 		}
 		defer func() { _ = archiveFile.Close() }()
-
-		importConfig := req.GetBool("config", true)
-		importGravity := req.GetBool("gravity", true)
-		importDHCP := req.GetBool("dhcp_leases", true)
 
 		importOptions := map[string]any{
 			"config":      importConfig,
@@ -260,7 +271,7 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		// An import replaces whole parts of the configuration and cannot be
 		// undone through the API, so the current state is kept first.
 		var snapshot string
-		if req.GetBool("snapshot", true) {
+		if takeSnapshot {
 			path, serr := exportSnapshot(ctx, c, filePath)
 			if serr != nil {
 				return mcp.NewToolResultError(withAdvice(toolErrorText("back up the current configuration before importing, so nothing was imported", serr),

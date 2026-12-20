@@ -275,6 +275,34 @@ func wholeNumberArg(req mcp.CallToolRequest, key string) (n int, given bool, err
 	return int(f), true, nil
 }
 
+// boolArg reads an optional true-or-false argument, which is def when the
+// argument is absent or JSON null.
+//
+// mcp-go's GetBool returns the default for any value it cannot read, and
+// input schema validation is off (see internal/server), so a flag given as
+// "no" or "yes" did whatever its default said. Where the default is true,
+// that widened what a tool changed. A string strconv.ParseBool reads, and the
+// numbers 0 and 1, are accepted, as GetBool accepted them.
+func boolArg(req mcp.CallToolRequest, key string, def bool) (bool, error) {
+	raw, ok := req.GetArguments()[key]
+	if !ok || raw == nil {
+		return def, nil
+	}
+	switch v := raw.(type) {
+	case bool:
+		return v, nil
+	case string:
+		if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+			return b, nil
+		}
+	case float64:
+		if v == 0 || v == 1 {
+			return v == 1, nil
+		}
+	}
+	return def, fmt.Errorf("%s must be true or false (got %s)", key, argText(raw))
+}
+
 // requireID reads the record ID a destructive tool acts on: a whole number,
 // 0 or more. Use it in place of RequireInt for any ID that goes into a
 // request, and surface its error, which says what was wrong with the value.

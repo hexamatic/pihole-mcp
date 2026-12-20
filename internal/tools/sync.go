@@ -209,7 +209,14 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		prune := req.GetBool("prune", false)
+		prune, err := boolArg(req, "prune", false)
+		if err != nil {
+			return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was changed.")), nil
+		}
+		takeSnapshot, err := boolArg(req, "snapshot", true)
+		if err != nil {
+			return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was changed.")), nil
+		}
 		mode := req.GetString("mode", "plan")
 
 		diff, err := pihole.ComputeDiff(ctx, source, target, cats)
@@ -292,7 +299,7 @@ func instanceSyncHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return mcp.NewToolResultStructured(output, fmt.Sprintf("**%s → %s**: already in sync — nothing applied.", source.Name(), target.Name())), nil
 		}
 
-		if req.GetBool("snapshot", true) {
+		if takeSnapshot {
 			path, serr := exportSnapshot(ctx, target)
 			if serr != nil {
 				return mcp.NewToolResultError(withAdvice(toolErrorText(

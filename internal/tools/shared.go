@@ -237,10 +237,14 @@ func crudAddBody(req mcp.CallToolRequest, key string, value any) (map[string]any
 	if err := validateMaxLength("comment", comment, maxCommentLength); err != nil {
 		return nil, err
 	}
+	enabled, err := boolArg(req, "enabled", true)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		key:       value,
 		"comment": comment,
-		"enabled": req.GetBool("enabled", true),
+		"enabled": enabled,
 	}, nil
 }
 

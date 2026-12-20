@@ -35,7 +35,11 @@ func searchDomainsHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 
 		params := make(map[string]string)
-		if req.GetBool("partial", false) {
+		partial, err := boolArg(req, "partial", false)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if partial {
 			params["partial"] = "true"
 		}
 		n, err := getCountCapped(req, "max_results", 20, 1, maxPageLimit)

@@ -183,6 +183,10 @@ func localDNSAddHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		restart, err := boolArg(req, "restart", true)
+		if err != nil {
+			return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was changed.")), nil
+		}
 		ip, err := req.RequireString("ip")
 		if err != nil {
 			return mcp.NewToolResultError("Parameter 'ip' is required"), nil
@@ -201,7 +205,6 @@ func localDNSAddHandler(r *pihole.Registry) server.ToolHandlerFunc {
 
 		record := addr.String() + " " + hostname
 		defer configLock(c, "dns."+hostsField)()
-		restart := req.GetBool("restart", true)
 		waits, err := restartsFor(ctx, c, "dns."+hostsField, restart)
 		if err != nil {
 			return restartLookupFailed("dns."+hostsField, err), nil
@@ -225,6 +228,10 @@ func localDNSDeleteHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		c, err := getInstance(req, r)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
+		}
+		restart, err := boolArg(req, "restart", true)
+		if err != nil {
+			return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was changed.")), nil
 		}
 		ip, err := req.RequireString("ip")
 		if err != nil {
@@ -276,7 +283,6 @@ func localDNSDeleteHandler(r *pihole.Registry) server.ToolHandlerFunc {
 				kept = append(kept, name)
 			}
 		}
-		restart := req.GetBool("restart", true)
 		waits, err := restartsFor(ctx, c, "dns."+hostsField, restart)
 		if err != nil {
 			return restartLookupFailed("dns."+hostsField, err), nil
@@ -345,6 +351,10 @@ func localCNAMEAddHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		restart, err := boolArg(req, "restart", true)
+		if err != nil {
+			return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was changed.")), nil
+		}
 		alias, err := req.RequireString("alias")
 		if err != nil {
 			return mcp.NewToolResultError("Parameter 'alias' is required"), nil
@@ -375,7 +385,6 @@ func localCNAMEAddHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 
 		defer configLock(c, "dns."+cnamesField)()
-		restart := req.GetBool("restart", true)
 		waits, err := restartsFor(ctx, c, "dns."+cnamesField, restart)
 		if err != nil {
 			return restartLookupFailed("dns."+cnamesField, err), nil
@@ -394,6 +403,10 @@ func localCNAMEDeleteHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		c, err := getInstance(req, r)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
+		}
+		restart, err := boolArg(req, "restart", true)
+		if err != nil {
+			return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was changed.")), nil
 		}
 		alias, err := req.RequireString("alias")
 		if err != nil {
@@ -418,7 +431,6 @@ func localCNAMEDeleteHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return res, nil
 		}
 
-		restart := req.GetBool("restart", true)
 		waits, err := restartsFor(ctx, c, "dns."+cnamesField, restart)
 		if err != nil {
 			return restartLookupFailed("dns."+cnamesField, err), nil
