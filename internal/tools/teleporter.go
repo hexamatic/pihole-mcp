@@ -341,6 +341,9 @@ type gravityPath struct {
 	// FTL keeps such a value through an import, so the archive's own
 	// files.gravity does not move the entry.
 	kept bool
+	// unsure is true when the setting is forced but the FTL release could
+	// not be read, so kept is the likelier case rather than a known one.
+	unsure bool
 }
 
 // envKeptThroughImportFrom is the first FTL release whose import keeps a
@@ -368,12 +371,13 @@ func readGravityPath(ctx context.Context, c *pihole.Client) gravityPath {
 	g := resp.Config.Files.Gravity
 	p := gravityPath{entry: strings.TrimPrefix(g.Value, "/")}
 	if g.Flags.EnvVar {
-		// A release that cannot be read is taken to be a current one.
+		// A release that cannot be read is taken to be a current one, and
+		// the plan says it could not tell.
 		var ver pihole.VersionInfo
-		p.kept = true
+		p.kept, p.unsure = true, true
 		if c.Get(ctx, "/info/version", &ver) == nil {
-			if v, ok := pihole.ParseFTLVersion(ver.Version.FTL.Local.Version); ok && v.Before(envKeptThroughImportFrom) {
-				p.kept = false
+			if v, ok := pihole.ParseFTLVersion(ver.Version.FTL.Local.Version); ok {
+				p.kept, p.unsure = !v.Before(envKeptThroughImportFrom), false
 			}
 		}
 	}
@@ -484,6 +488,7 @@ func importPlan(archive *os.File, info os.FileInfo, current gravityPath, config,
 	moved := ""
 	unread := false
 	forced := false
+	otherwise := ""
 	for _, f := range zr.File {
 		part, known := parts[f.Name]
 		switch {
@@ -505,6 +510,9 @@ func importPlan(archive *os.File, info os.FileInfo, current gravityPath, config,
 				// The environment variable wins, so the archive's value
 				// changes nothing; say so only when it differs.
 				forced = forced || unreadable || (set && strings.TrimPrefix(path, "/") != gravityEntry)
+				if set && strings.TrimPrefix(path, "/") != gravityEntry {
+					otherwise = strings.TrimPrefix(path, "/")
+				}
 				continue
 			}
 			unread = unread || unreadable
@@ -526,6 +534,10 @@ func importPlan(archive *os.File, info os.FileInfo, current gravityPath, config,
 	if forced {
 		fmt.Fprintf(&b, "\nThis Pi-hole's files.gravity is set by an environment variable (FTLCONF_files_gravity), which an import keeps, "+
 			"so the archive's own setting is ignored and entries after etc/pihole/pihole.toml are still matched against %s.\n", format.CodeSpan(gravityEntry))
+		if current.unsure && otherwise != "" {
+			fmt.Fprintf(&b, "Pi-hole's FTL release could not be read, though. Only FTL v6.8 and later keep such a setting; "+
+				"FTL v6.7 and earlier take the archive's, and would import %s instead of %s.\n", format.CodeSpan(otherwise), format.CodeSpan(gravityEntry))
+		}
 	}
 	if assumed {
 		b.WriteString("\nPi-hole's gravity database location (files.gravity) could not be read, so this assumes the default, etc/pihole/gravity.db.\n")

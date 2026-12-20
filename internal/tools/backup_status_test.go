@@ -625,6 +625,25 @@ func TestTeleporterImport_PlanKeepsAGravityPathForcedByTheEnvironment(t *testing
 	}
 }
 
+func TestTeleporterImport_PlanSaysWhenItCannotTellWhetherTheEnvironmentWins(t *testing.T) {
+	// Whether an import keeps a forced files.gravity depends on the FTL
+	// release, so when the release cannot be read the plan names both
+	// entries rather than guess.
+	toml := "[files]\n  gravity = \"/data/gravity.db\"\n"
+	path := writeArchiveEntries(t,
+		[2]string{"etc/pihole/pihole.toml", toml},
+		[2]string{"etc/pihole/gravity.db", "data"},
+		[2]string{"data/gravity.db", "data"},
+	)
+	rec := piholeHandler(map[string]any{"/config/files/gravity": gravitySetting("/etc/pihole/gravity.db", true)})
+	text := callTool(t, teleporterImportHandler, newTestClient(t, rec), map[string]any{"file_path": path, "mode": "plan"})
+	for _, want := range []string{"could not be read", "FTL v6.8 and later", "FTL v6.7", "`data/gravity.db`", "`etc/pihole/gravity.db`"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("expected %q in the plan, got:\n%s", want, text)
+		}
+	}
+}
+
 func TestArchiveGravityPath(t *testing.T) {
 	for _, tc := range []struct {
 		name, toml, want string
