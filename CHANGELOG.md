@@ -11,27 +11,8 @@ The release body on GitHub for each tagged version is sourced from the matching 
 ### Security
 
 - **With debug logging on, the log tools passed on session IDs and password hashes.** FTL v6.9 and earlier, with `debug.api` on, write the session ID of every authenticated request and the CSRF token behind a failed check to `FTL.log`, and at every login the stored password hash with its salt; the `sid` parameter of a request that carries one also appears in the web server log ([GHSA-6c3v-crx4-3m84](https://github.com/pi-hole/FTL/security/advisories/GHSA-6c3v-crx4-3m84), [GHSA-mr56-6wh4-727j](https://github.com/pi-hole/FTL/security/advisories/GHSA-mr56-6wh4-727j)). `pihole_logs_ftl`, `pihole_logs_webserver` and `pihole_logs_dns` returned those lines as they were, so the credentials reached the MCP client and anything it keeps. Each is now shown as `(hidden)`. FTL v6.9.1 no longer writes them. Present since v0.1.0.
-
-### Fixed
-
-- **A Pi-hole on FTL v6.9 or earlier got no warning about the twelve advisories FTL v6.9.1 fixes.** Pi-hole 2026.12.0, released on 20 December, ships FTL v6.9.1 with fixes for twelve published advisories, three of them rated high, among them application sessions taking over admin sessions through session IDs written to the debug log ([GHSA-6c3v-crx4-3m84](https://github.com/pi-hole/FTL/security/advisories/GHSA-6c3v-crx4-3m84)). `pihole-mcp -check`, `pihole_info_version` and `pihole_padd` now include them, so a v6.9 Pi-hole is told to update and older releases report the full count. The FTL v6.9 test job now runs against v6.9.1, where every tool passes end to end.
-
-### Security
-
 - **A pull request from a fork could start the MCP Registry publish.** The publish workflow runs when a workflow called Release completes, and it checked only that name and that the branch looked like a version, so a pull request adding a workflow of that name, from a branch named like a version, would start it. The registry listing could then be published during a release, before the release had attested its images. It now runs only for a tag push of this repository's own release workflow. Present since v0.8.1.
 - **A release whose Homebrew or Scoop update failed published its container images without build provenance.** goreleaser records the pushed images in `artifacts.json` only once every publisher has finished, and the tap and bucket updates run last, so when one of them failed, the image attestation steps found no images and were skipped. They now fall back to the digests goreleaser writes straight after pushing the images. Present since v0.9.0.
-
-### Dependencies
-
-- cosign v3.1.2 to v3.1.7 for signing and checking releases, which closes several signature verification advisories, with `mcp-publisher` 1.8.7 to 1.8.41, the CodeQL action to v4.39.7, and commitlint, osv-scanner and the Go build image to their current releases
-
-### Fixed
-
-- **Behind a reverse proxy on the same machine, the HTTP and SSE transports refused requests that `PIHOLE_ALLOWED_ORIGINS` allowed.** A proxy such as Caddy connects over loopback and passes on the Host the client asked for. The MCP SDK refused any Host that was not loopback on a loopback connection, after the allowlist had already accepted it, so the proxy got 403 for a host the allowlist names, and even with enforcement switched off with `*`, the setting the README suggests behind a reverse proxy. The allowlist is now the only Host check, as documented, and it still applies to every connection. Present since v0.6.0.
-
-### Dependencies
-
-- `github.com/mark3labs/mcp-go` 1.5.0 to 1.10.0. Over HTTP, a request that names no session is now refused with 400 instead of 404. Over SSE, a tool call still running when its client disconnects is now stopped, as it already was over HTTP, since its result can no longer be delivered. Over stdio, a client with more than 105 tool calls outstanding at once (five running and a queue of 100) now gets an error for each call beyond that, where it used to wait, and once 100 of those errors are waiting to be sent, the server stops reading its requests. The upgrade also clears [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026-6911), which dependency scanners report against the module but which is in the SDK's client code, which this server does not use.
 
 ### Added
 
@@ -41,10 +22,14 @@ The release body on GitHub for each tagged version is sourced from the matching 
 ### Fixed
 
 - **A true-or-false argument that was neither took its default, which for `pihole_teleporter_import` widened a restore.** The tools read flags such as `config`, `restart` and `enabled` with a reader that turns any value it cannot read, such as `"no"`, into the flag's default, and most of those defaults are true. A restore limited to DHCP leases but given `config: "no"` replaced the configuration as well, `restart: "no"` restarted FTL, and `enabled: "no"` added a live rule. Every flag is now read strictly: `true` and `false`, or the same as strings, are accepted, and anything else, a number included, is refused before anything is sent. `pihole_teleporter_import`, whose flags all default to true, also refuses one given as `null`, as it already did for `mode`; a flag left out still means true. The same was true of `enabled` in the update tools, where `"false"` kept the entry enabled and the tool reported it updated, and of `blocking` in `pihole_dns_set_blocking`, which read any number but 0 as true. Present since v0.1.0.
-
-### Fixed
-
+- **A Pi-hole on FTL v6.9 or earlier got no warning about the twelve advisories FTL v6.9.1 fixes.** Pi-hole 2026.12.0, released on 20 December, ships FTL v6.9.1 with fixes for twelve published advisories, three of them rated high, among them application sessions taking over admin sessions through session IDs written to the debug log ([GHSA-6c3v-crx4-3m84](https://github.com/pi-hole/FTL/security/advisories/GHSA-6c3v-crx4-3m84)). `pihole-mcp -check`, `pihole_info_version` and `pihole_padd` now include them, so a v6.9 Pi-hole is told to update and older releases report the full count. The FTL v6.9 test job now runs against v6.9.1, where every tool passes end to end.
+- **Behind a reverse proxy on the same machine, the HTTP and SSE transports refused requests that `PIHOLE_ALLOWED_ORIGINS` allowed.** A proxy such as Caddy connects over loopback and passes on the Host the client asked for. The MCP SDK refused any Host that was not loopback on a loopback connection, after the allowlist had already accepted it, so the proxy got 403 for a host the allowlist names, and even with enforcement switched off with `*`, the setting the README suggests behind a reverse proxy. The allowlist is now the only Host check, as documented, and it still applies to every connection. Present since v0.6.0.
 - **`pihole_teleporter_import`'s plan could name the wrong gravity database when `files.gravity` is set by an environment variable.** From FTL v6.8, an import keeps a setting forced through `FTLCONF_files_gravity`, so the `files.gravity` in the archive's `pihole.toml` does not change which entry Pi-hole takes the lists, rules, groups and clients from. The plan followed the archive's setting anyway, and listed as imported an entry Pi-hole skips, and as skipped the one it imports. It now checks whether the setting is forced and, on FTL v6.8 or later, says that the archive's setting is ignored; when it cannot read the release, each entry whose fate depends on it says what each release does with it. Present since v0.10.0.
+
+### Dependencies
+
+- `github.com/mark3labs/mcp-go` 1.5.0 to 1.10.0. Over HTTP, a request that names no session is now refused with 400 instead of 404. Over SSE, a tool call still running when its client disconnects is now stopped, as it already was over HTTP, since its result can no longer be delivered. Over stdio, a client with more than 105 tool calls outstanding at once (five running and a queue of 100) now gets an error for each call beyond that, where it used to wait, and once 100 of those errors are waiting to be sent, the server stops reading its requests. The upgrade also clears [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026-6911), which dependency scanners report against the module but which is in the SDK's client code, which this server does not use.
+- cosign v3.1.2 to v3.1.7 for signing and checking releases, which closes several signature verification advisories, with `mcp-publisher` 1.8.7 to 1.8.41, the CodeQL action to v4.39.7, and commitlint, osv-scanner and the Go build image to their current releases
 
 ## [v0.10.1] - 2026-12-13
 
