@@ -8,6 +8,27 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+## [v0.11.0] - 2026-12-21
+
+### Highlights
+
+v0.11.0 fixes a restore that could replace more than it was asked to, and everyone on v0.10.1 should upgrade. A true-or-false argument the server could not read used to take the flag's default, and every flag of `pihole_teleporter_import` defaults to true, so a restore limited to DHCP leases with `config` given as `"no"` replaced the Pi-hole's configuration as well. Every flag is now read strictly, and a value that is not true or false is refused before anything is sent.
+
+With debug logging on, Pi-hole FTL v6.9 and earlier write session IDs and password hashes to their logs, and the log tools passed them on to the client; they are now hidden. A Pi-hole on FTL v6.9 or earlier is warned about the twelve advisories FTL v6.9.1 fixes, three of them rated high, and every change is now tested against FTL v6.9.1. Behind a reverse proxy on the same machine, the HTTP and SSE transports no longer refuse a host that `PIHOLE_ALLOWED_ORIGINS` allows.
+
+The server can now be installed in Claude Desktop from a single file, with no Docker and no configuration file to edit, on macOS and on Windows x64. The MCP SDK moves to mcp-go 1.10.0. Some arguments that used to be accepted are now refused, so read **Upgrading from v0.10.1** before you update.
+
+### Upgrading from v0.10.1
+
+Most setups need no changes. These are the differences you might notice.
+
+- **True-or-false arguments.** Each must be `true` or `false`, or the same as a string such as `"false"`. Anything else, including `"yes"`, `"no"` and a number such as `1`, is refused and nothing is changed, where it used to take the flag's default; `pihole_dns_set_blocking` read any number but 0 as true. A flag left out still takes its default, and `pihole_teleporter_import` also refuses a flag given as `null`.
+- **HTTP.** A request that names no session gets 400 instead of 404.
+- **SSE.** A tool call still running when its client disconnects is now stopped, as it already was over HTTP.
+- **stdio.** A client with more than 105 tool calls outstanding at once gets an error for each one beyond that.
+- **Logs.** A session ID, CSRF token or password hash in a log line is shown as `(hidden)`.
+- **TLS.** With `PIHOLE_TLS_SKIP_VERIFY` on, the server logs a warning at every start.
+
 ### Security
 
 - **With debug logging on, the log tools passed on session IDs and password hashes.** FTL v6.9 and earlier, with `debug.api` on, write the session ID of every authenticated request and the CSRF token behind a failed check to `FTL.log`, and at every login the stored password hash with its salt; the `sid` parameter of a request that carries one also appears in the web server log ([GHSA-6c3v-crx4-3m84](https://github.com/pi-hole/FTL/security/advisories/GHSA-6c3v-crx4-3m84), [GHSA-mr56-6wh4-727j](https://github.com/pi-hole/FTL/security/advisories/GHSA-mr56-6wh4-727j)). `pihole_logs_ftl`, `pihole_logs_webserver` and `pihole_logs_dns` returned those lines as they were, so the credentials reached the MCP client and anything it keeps. Each is now shown as `(hidden)`. FTL v6.9.1 no longer writes them. Present since v0.1.0.
@@ -30,6 +51,51 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 - `github.com/mark3labs/mcp-go` 1.5.0 to 1.10.0. Over HTTP, a request that names no session is now refused with 400 instead of 404. Over SSE, a tool call still running when its client disconnects is now stopped, as it already was over HTTP, since its result can no longer be delivered. Over stdio, a client with more than 105 tool calls outstanding at once (five running and a queue of 100) now gets an error for each call beyond that, where it used to wait, and once 100 of those errors are waiting to be sent, the server stops reading its requests. The upgrade also clears [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026-6911), which dependency scanners report against the module but which is in the SDK's client code, which this server does not use.
 - cosign v3.1.2 to v3.1.7 for signing and checking releases, which closes several signature verification advisories, with `mcp-publisher` 1.8.7 to 1.8.41, the CodeQL action to v4.39.7, and commitlint, osv-scanner and the Go build image to their current releases
+
+### Installation
+
+**Claude Desktop (macOS and Windows x64):** download `pihole-mcp_0.11.0_darwin_universal.mcpb` or `pihole-mcp_0.11.0_windows_amd64.mcpb` from the release assets and open it. Claude Desktop asks for your Pi-hole's URL and password. [README.md](https://github.com/hexamatic/pihole-mcp#claude-desktop-extension) has the details.
+
+**MCP Registry.** Add by name in any client that supports registry install:
+```
+io.github.hexamatic/pihole-mcp
+```
+
+**Homebrew (macOS and Linux):**
+```
+brew install hexamatic/tap/pihole-mcp
+```
+
+**Scoop (Windows):**
+```
+scoop bucket add hexamatic https://github.com/hexamatic/scoop-bucket
+scoop install pihole-mcp
+```
+
+**Go install:**
+```
+go install github.com/hexamatic/pihole-mcp/cmd/pihole-mcp@v0.11.0
+```
+
+**Docker (multi-arch):**
+```
+docker pull ghcr.io/hexamatic/pihole-mcp:0.11.0
+```
+
+**Binary download:** grab the archive, `.deb` or `.rpm` for your platform from the release assets. Every archive and both Claude Desktop bundles are checksummed and cosign-signed; the archives ship with an SPDX SBOM, and the archives, bundles and container images carry SLSA build provenance. [SECURITY.md](https://github.com/hexamatic/pihole-mcp/blob/main/SECURITY.md#verifying-release-artefacts) has the command to verify each.
+
+### Requirements
+
+- Pi-hole v6.2 or later with the REST API enabled, verified against FTL v6.9.1 and v6.7.
+  - Two tools need more: `pihole_config_properties` requires v6.6.1 and `pihole_action_flush_network` requires v6.3.
+  - Every FTL release before v6.9.1 is affected by published security advisories, and the server says which.
+- An admin password or [application password](https://docs.pi-hole.net/api/auth/). An application password can change settings and, on FTL v6.8, export backups, only with `webserver.api.app_sudo` turned on. From FTL v6.9 the same applies to listing or ending API sessions.
+- macOS 13 Ventura or later for the macOS binaries and the macOS bundle.
+- Docker, if installing the container image through the MCP Registry listing.
+
+### Configuration
+
+No new environment variables, and an existing configuration needs no changes. In the Claude Desktop bundle, the form's fields set `PIHOLE_URL`, `PIHOLE_PASSWORD`, `PIHOLE_READ_ONLY` and `PIHOLE_TLS_SKIP_VERIFY`.
 
 ## [v0.10.1] - 2026-12-13
 
@@ -857,7 +923,8 @@ docker pull ghcr.io/hexamatic/pihole-mcp:0.1.0
 
 See the [README](https://github.com/hexamatic/pihole-mcp#readme) for client-specific setup guides (Claude Desktop, Cursor, Windsurf, VS Code, Cline).
 
-[Unreleased]: https://github.com/hexamatic/pihole-mcp/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/hexamatic/pihole-mcp/compare/v0.11.0...HEAD
+[v0.11.0]: https://github.com/hexamatic/pihole-mcp/compare/v0.10.1...v0.11.0
 [v0.10.1]: https://github.com/hexamatic/pihole-mcp/compare/v0.10.0...v0.10.1
 [v0.10.0]: https://github.com/hexamatic/pihole-mcp/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/hexamatic/pihole-mcp/compare/v0.8.1...v0.9.0
