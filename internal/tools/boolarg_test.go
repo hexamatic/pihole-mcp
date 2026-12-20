@@ -237,3 +237,27 @@ func TestDNSSetBlocking_RefusesANumber(t *testing.T) {
 		})
 	}
 }
+
+// Every flag of pihole_teleporter_import defaults to true, so a null read as
+// the default widened a restore: config null with gravity false replaced the
+// configuration along with the DHCP leases. A flag left out still takes its
+// default; one given as null is refused, as mode is.
+func TestTeleporterImport_RefusesANullFlag(t *testing.T) {
+	backup := filepath.Join(t.TempDir(), "backup.zip")
+	if err := os.WriteFile(backup, []byte("PK\x03\x04fakezipdata"), 0o600); err != nil {
+		t.Fatalf("writing test backup: %v", err)
+	}
+	for _, flag := range []string{"config", "gravity", "dhcp_leases", "snapshot"} {
+		t.Run(flag, func(t *testing.T) {
+			h := piholeHandler(nil)
+			args := map[string]any{"file_path": backup, "gravity": false, flag: nil}
+			text := callToolExpectError(t, teleporterImportHandler, newTestClient(t, h), args)
+			if !strings.Contains(text, flag+" must be true or false (got null)") {
+				t.Errorf("expected the refusal to name %s, got: %s", flag, text)
+			}
+			for _, sent := range h.AllRequests() {
+				t.Errorf("a null %s must send nothing, but this was sent: %s", flag, sent.Describe())
+			}
+		})
+	}
+}

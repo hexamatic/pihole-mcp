@@ -227,12 +227,17 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 
 		// Every flag is read before anything else happens, and one that is not
 		// true or false refuses the import: each defaults to true, so reading it
-		// as the default would widen what the import replaces.
+		// as the default would widen what the import replaces. A flag left out
+		// takes its default, but one given as null is refused, as mode is.
 		var importConfig, importGravity, importDHCP, takeSnapshot bool
 		for _, flag := range []struct {
 			name string
 			dst  *bool
 		}{{"config", &importConfig}, {"gravity", &importGravity}, {"dhcp_leases", &importDHCP}, {"snapshot", &takeSnapshot}} {
+			if raw, given := req.GetArguments()[flag.name]; given && raw == nil {
+				return mcp.NewToolResultError(withAdvice(flag.name+" must be true or false (got null)",
+					"Nothing was imported. Give true or false, or leave it out for true.")), nil
+			}
 			v, err := boolArg(req, flag.name, true)
 			if err != nil {
 				return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was imported.")), nil
