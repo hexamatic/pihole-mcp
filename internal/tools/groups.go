@@ -163,6 +163,15 @@ func groupsUpdateHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return mcp.NewToolResultError("Invalid " + err.Error()), nil
 		}
 
+		update, err := readEntryUpdate(req)
+		if err != nil {
+			return mcp.NewToolResultError("Invalid " + err.Error()), nil
+		}
+		newName := req.GetString("new_name", "")
+		if err := validateMaxLength("new_name", newName, maxNameLength); err != nil {
+			return mcp.NewToolResultError("Invalid " + err.Error()), nil
+		}
+
 		path := "/groups/" + pihole.EscapePathSegment(name)
 
 		// The PUT replaces comment and enabled together, so whichever the
@@ -178,14 +187,8 @@ func groupsUpdateHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 		current := entryFields{comment: existing.Groups[0].Comment, enabled: existing.Groups[0].Enabled}
 
-		body, err := crudUpdateBody(req, current)
-		if err != nil {
-			return mcp.NewToolResultError("Invalid " + err.Error()), nil
-		}
-		if newName := req.GetString("new_name", ""); newName != "" {
-			if err := validateMaxLength("new_name", newName, maxNameLength); err != nil {
-				return mcp.NewToolResultError("Invalid " + err.Error()), nil
-			}
+		body := update.body(current)
+		if newName != "" {
 			body["name"] = newName
 		}
 

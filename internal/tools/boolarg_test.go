@@ -167,6 +167,62 @@ func TestDomainsUpdate_EnabledGivenAsAString(t *testing.T) {
 	})
 }
 
+// The update tools read the entry before they write it back, and checked their
+// arguments only after that read, so a value they then refused had already
+// cost a login and a lookup. Every argument is now checked first.
+func TestUpdateToolsCheckArgumentsBeforeTheLookup(t *testing.T) {
+	long := strings.Repeat("x", maxCommentLength+1)
+	tests := []struct {
+		tool    string
+		handler func(*pihole.Registry) server.ToolHandlerFunc
+		args    map[string]any
+	}{
+		{"domains_update", domainsUpdateHandler, map[string]any{"type": "deny", "kind": "exact", "domain": "example.com"}},
+		{"groups_update", groupsUpdateHandler, map[string]any{"name": "kids"}},
+		{"lists_update", listsUpdateHandler, map[string]any{"address": "https://example.com/list.txt", "type": "block"}},
+	}
+	bad := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"enabled 0", map[string]any{"enabled": 0.0}, "enabled must be true or false"},
+		{"enabled no", map[string]any{"enabled": "no"}, "enabled must be true or false"},
+		{"comment too long", map[string]any{"comment": long}, "comment must be at most"},
+	}
+	for _, tt := range tests {
+		for _, b := range bad {
+			t.Run(tt.tool+"/"+b.name, func(t *testing.T) {
+				h := piholeHandler(nil)
+				args := map[string]any{}
+				for k, v := range tt.args {
+					args[k] = v
+				}
+				for k, v := range b.args {
+					args[k] = v
+				}
+				text := callToolExpectError(t, tt.handler, newTestClient(t, h), args)
+				if !strings.Contains(text, b.want) {
+					t.Errorf("expected %q in the refusal, got: %s", b.want, text)
+				}
+				for _, sent := range h.AllRequests() {
+					t.Errorf("a refused argument must send nothing, but this was sent: %s", sent.Describe())
+				}
+			})
+		}
+	}
+	t.Run("groups_update/new_name too long", func(t *testing.T) {
+		h := piholeHandler(nil)
+		text := callToolExpectError(t, groupsUpdateHandler, newTestClient(t, h), map[string]any{"name": "kids", "new_name": strings.Repeat("x", maxNameLength+1)})
+		if !strings.Contains(text, "new_name must be at most") {
+			t.Errorf("expected the refusal to name new_name, got: %s", text)
+		}
+		for _, sent := range h.AllRequests() {
+			t.Errorf("a refused argument must send nothing, but this was sent: %s", sent.Describe())
+		}
+	})
+}
+
 // blocking is required, and mcp-go's RequireBool read any number but 0 as
 // true, so -1 switched blocking on and reported it.
 func TestDNSSetBlocking_RefusesANumber(t *testing.T) {

@@ -238,25 +238,47 @@ func crudAddBody(req mcp.CallToolRequest, key string, value any) (map[string]any
 	}, nil
 }
 
-// crudUpdateBody builds the replacement body for a CRUD update tool. Values
-// the caller supplied win; the rest come from current, read back beforehand,
-// so editing one field leaves the other as it was.
-func crudUpdateBody(req mcp.CallToolRequest, current entryFields) (map[string]any, error) {
-	body := map[string]any{"comment": current.comment, "enabled": current.enabled}
+// entryUpdate is what the caller asked a CRUD update tool to change. It is
+// read and checked before the entry is looked up, so a value the tool would
+// refuse is refused before anything is sent to Pi-hole.
+type entryUpdate struct {
+	comment *string
+	enabled *bool
+}
+
+// readEntryUpdate reads the comment and enabled arguments of an update tool.
+// A value that is not true or false is refused rather than read as left out:
+// "false" used to keep the entry enabled and report it updated.
+func readEntryUpdate(req mcp.CallToolRequest) (entryUpdate, error) {
+	var u entryUpdate
 	if comment, ok := suppliedString(req, "comment"); ok {
 		if err := validateMaxLength("comment", comment, maxCommentLength); err != nil {
-			return nil, err
+			return u, err
 		}
-		body["comment"] = comment
+		u.comment = &comment
 	}
-	// A value that is not true or false is refused rather than read as left
-	// out: "false" used to keep the entry enabled and report it updated.
-	enabled, err := boolArg(req, "enabled", current.enabled)
-	if err != nil {
-		return nil, err
+	if raw, ok := req.GetArguments()["enabled"]; ok && raw != nil {
+		enabled, err := parseBoolArg("enabled", raw)
+		if err != nil {
+			return u, err
+		}
+		u.enabled = &enabled
 	}
-	body["enabled"] = enabled
-	return body, nil
+	return u, nil
+}
+
+// body builds the replacement body for the update. Values the caller supplied
+// win; the rest come from current, read back beforehand, so editing one field
+// leaves the other as it was.
+func (u entryUpdate) body(current entryFields) map[string]any {
+	body := map[string]any{"comment": current.comment, "enabled": current.enabled}
+	if u.comment != nil {
+		body["comment"] = *u.comment
+	}
+	if u.enabled != nil {
+		body["enabled"] = *u.enabled
+	}
+	return body
 }
 
 // batchDeleteHandler builds the handler shared by the four batch-delete tools.
