@@ -635,6 +635,11 @@ func TestTeleporterImport_PlanSaysWhenItCannotTellWhetherTheEnvironmentWins(t *t
 		[2]string{"etc/pihole/gravity.db", "data"},
 		[2]string{"data/gravity.db", "data"},
 	)
+	unreadable := writeArchiveEntries(t,
+		[2]string{"etc/pihole/pihole.toml", "[files]\n  gravity = \"\"\"\n/data/gravity.db\"\"\"\n"},
+		[2]string{"etc/pihole/gravity.db", "data"},
+		[2]string{"data/gravity.db", "data"},
+	)
 	onlyEtc := writeArchiveEntries(t,
 		[2]string{"etc/pihole/pihole.toml", toml},
 		[2]string{"etc/pihole/gravity.db", "data"},
@@ -662,6 +667,9 @@ func TestTeleporterImport_PlanSaysWhenItCannotTellWhetherTheEnvironmentWins(t *t
 			"- data/gravity.db: not imported\n",
 			"makes no difference to what these options import",
 		}, []string{"replaces the lists", "would import", "FTL v6.7 and earlier\n"}},
+		{"the archive's setting unreadable", unreadable, nil, []string{
+			"cannot read the archive's setting",
+		}, []string{"makes no difference"}},
 		{"the archive's entry absent", onlyEtc, nil, []string{
 			"- etc/pihole/gravity.db: " + replaces + newer + "not imported" + older,
 		}, []string{"data/gravity.db:"}},

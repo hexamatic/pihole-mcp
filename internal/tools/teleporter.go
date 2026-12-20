@@ -556,14 +556,18 @@ func importPlan(archive *os.File, info os.FileInfo, current gravityPath, config,
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", f.Name, row)
 	}
-	if older.unread {
+	if older.unread && !current.unsure {
 		b.WriteString("\nThe archive's configuration sets files.gravity in a form this plan cannot read, so the gravity entry " +
 			"Pi-hole imports after etc/pihole/pihole.toml may not be the one shown.\n")
 	}
 	switch {
 	case current.unsure && (differs || plan.ignored):
 		then := "so an entry that depends on it says what each does."
-		if !differs {
+		switch {
+		case older.unread:
+			then = "and this plan cannot read the archive's setting, so on FTL v6.7 and earlier the entry imported after " +
+				"etc/pihole/pihole.toml may not be the one shown."
+		case !differs:
 			then = "which makes no difference to what these options import."
 		}
 		b.WriteString("\nThis Pi-hole's files.gravity is set by an environment variable (FTLCONF_files_gravity), and its FTL release " +
