@@ -19,6 +19,7 @@ The release body on GitHub for each tagged version is sourced from the matching 
 ### Security
 
 - **A pull request from a fork could start the MCP Registry publish.** The publish workflow runs when a workflow called Release completes, and it checked only that name and that the branch looked like a version, so a pull request adding a workflow of that name, from a branch named like a version, would start it. The registry listing could then be published during a release, before the release had attested its images. It now runs only for a tag push of this repository's own release workflow. Present since v0.8.1.
+- **A release whose Homebrew or Scoop update failed published its container images without build provenance.** goreleaser records the pushed images in `artifacts.json` only once every publisher has finished, and the tap and bucket updates run last, so when one of them failed, the image attestation steps found no images and were skipped. They now fall back to the digests goreleaser writes straight after pushing the images. Present since v0.9.0.
 
 ### Dependencies
 
