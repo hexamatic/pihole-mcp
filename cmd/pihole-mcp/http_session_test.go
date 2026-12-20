@@ -20,6 +20,11 @@ import (
 // requires; it guards nothing.
 const sessionTestToken = "placeholder-token-not-real"
 
+// sessionHeader is the session header the MCP specification names. It is
+// written out rather than taken from the SDK, so an SDK that renamed it would
+// fail this test instead of moving the test along with it.
+const sessionHeader = "Mcp-Session-Id"
+
 // TestServeHTTPCarriesStreamableHTTPSessions runs what `-transport http`
 // runs: mcp-go's Streamable HTTP transport, the real tool registry and the
 // middleware chain from serveHTTPContext, against an emulated Pi-hole. The
@@ -74,13 +79,15 @@ func TestServeHTTPCarriesStreamableHTTPSessions(t *testing.T) {
 		t.Fatalf("tools/call pihole_domains_list: status = %d, want a successful reply listing ads.example.com:\n%s", status, body)
 	}
 
-	// A request outside any session, and one naming a session the server
-	// never issued, are refused by the transport rather than served.
+	// A request outside any session, and one whose session ID is not in the
+	// form the server issues, are refused by the transport rather than served.
+	// A well-formed ID the server never issued is served, as it was before
+	// mcp-go 1.10.0: the bearer token admits a caller, not the session.
 	if status, body := c.post(t, "", `{"jsonrpc":"2.0","id":4,"method":"tools/list"}`); status != http.StatusBadRequest {
 		t.Errorf("tools/list with no session: status = %d, want %d\n%s", status, http.StatusBadRequest, body)
 	}
-	if status, body := c.post(t, "not-a-session-this-server-issued", `{"jsonrpc":"2.0","id":5,"method":"tools/list"}`); status != http.StatusNotFound {
-		t.Errorf("tools/list with an unknown session: status = %d, want %d\n%s", status, http.StatusNotFound, body)
+	if status, body := c.post(t, "not-a-session-id", `{"jsonrpc":"2.0","id":5,"method":"tools/list"}`); status != http.StatusNotFound {
+		t.Errorf("tools/list with a malformed session ID: status = %d, want %d\n%s", status, http.StatusNotFound, body)
 	}
 
 	// Each session has its own budget beneath the per-address ceiling. The
@@ -117,7 +124,7 @@ type mcpHTTPClient struct {
 func (c mcpHTTPClient) initialize(t *testing.T) string {
 	t.Helper()
 	status, header, body := c.do(t, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"session-test","version":"1"}}}`)
-	sid := header.Get(server.HeaderKeySessionID)
+	sid := header.Get(sessionHeader)
 	if status != http.StatusOK || sid == "" {
 		t.Fatalf("initialize: status = %d, session id = %q, want 200 and a session id\n%s", status, sid, body)
 	}
@@ -154,7 +161,7 @@ func (c mcpHTTPClient) do(t *testing.T, sid, message string) (int, http.Header, 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if sid != "" {
-		req.Header.Set(server.HeaderKeySessionID, sid)
+		req.Header.Set(sessionHeader, sid)
 		req.Header.Set("MCP-Protocol-Version", "2025-11-25")
 	}
 	resp, err := http.DefaultClient.Do(req)
