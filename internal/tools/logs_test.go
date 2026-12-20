@@ -267,3 +267,70 @@ func TestLogsDNS_LevelIsRefused(t *testing.T) {
 	}
 	rec.AssertNone(t, "", "")
 }
+
+// FTL v6.9 and earlier wrote session IDs, CSRF tokens and password hashes to
+// its logs with debug.api on (GHSA-6c3v-crx4-3m84, GHSA-mr56-6wh4-727j), and
+// the log tools passed them on. The lines below are FTL v6.9's own formats,
+// from the log calls FTL v6.9.1 changed.
+func TestLogs_HideSessionIDsAndPasswordHashes(t *testing.T) {
+	const (
+		sid  = "vFA+EP4MQ5JJvJg/3Q2Jnw="
+		csrf = "Zq3vXb9kQw2Lr8TnYp4sHg"
+		salt = "c2FsdHNhbHRzYWx0c2FsdA=="
+		hash = "aGFzaGhhc2hoYXNoaGFzaGhhc2g="
+		phc  = "$BALLOON-SHA256$v=1$s=1024,t=32$" + salt + "$" + hash
+	)
+	secret := []string{
+		`Read sid="` + sid + `" from cookie`,
+		`Requested API URI: /api/stats/summary -> GET /api/stats/summary ? sid=` + sid + `&full=true (Content-Type (null))`,
+		`API Authentication: FAIL (CSRF token mismatch, received "` + csrf + `", expected "` + csrf + `x")`,
+		`Cannot bind sid = ` + sid + ` in backup_db_sessions(): datatype mismatch (20)`,
+		`Cannot bind csrf = ` + csrf + ` in backup_db_sessions(): datatype mismatch (20)`,
+		`Cannot parse integer parameter count in query string "sid=` + sid + `&count=x": not a number`,
+		`Redirecting /admin?sid=` + sid + ` ==301==> /admin/`,
+		`192.0.2.10 - - "GET /api/info/version?sid=` + sid + ` HTTP/1.1" 200`,
+		`Parsed PHC string: '` + phc + `'`,
+		`   -> Salt: '` + salt + `'`,
+		`   -> Hash: '` + hash + `'`,
+		`Set webserver.api.pwhash to "` + phc + `"`,
+		`Set webserver.api.app_pwhash to "` + phc + `"`,
+	}
+	plain := []string{
+		`query[A] inside.example.com from 192.0.2.10`,
+		`Resizing "/FTL-strings" from 40960 to 81920`,
+		`Password not correct`,
+	}
+	var log []any
+	for i, m := range append(append([]string{}, secret...), plain...) {
+		log = append(log, map[string]any{"timestamp": 1700000000 + i, "message": m, "prio": "DEBUG"})
+	}
+	for name, h := range map[string]func(*pihole.Registry) server.ToolHandlerFunc{
+		"ftl": ftlLogHandler, "webserver": webserverLogHandler, "dns": dnsLogHandler,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, piholeHandler(map[string]any{
+				"/logs/ftl": map[string]any{"log": log, "nextID": 99}, "/logs/webserver": map[string]any{"log": log, "nextID": 99},
+				"/logs/dnsmasq": map[string]any{"log": log, "nextID": 99},
+			}))
+			text := callTool(t, h, c, map[string]any{"lines": 512.0})
+			for _, s := range []string{sid, csrf, salt, hash, "BALLOON-SHA256$v"} {
+				if strings.Contains(text, s) {
+					t.Errorf("the reply carries %q:\n%s", s, text)
+				}
+			}
+			if n := strings.Count(text, "(hidden)"); n < len(secret) {
+				t.Errorf("expected every secret line to say (hidden), found %d of %d:\n%s", n, len(secret), text)
+			}
+			for _, p := range plain {
+				if !strings.Contains(text, format.Untrusted(p)) {
+					t.Errorf("an ordinary line was changed; want %q in:\n%s", p, text)
+				}
+			}
+			for _, kept := range []string{"Read sid=", "from cookie", "Parsed PHC string:", "Set webserver.api.pwhash to", "&full=true", "count=x"} {
+				if !strings.Contains(text, kept) {
+					t.Errorf("hiding the secret also removed %q:\n%s", kept, text)
+				}
+			}
+		})
+	}
+}

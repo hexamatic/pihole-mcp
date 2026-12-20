@@ -8,6 +8,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+### Security
+
+- **With debug logging on, the log tools passed on session IDs and password hashes.** FTL v6.9 and earlier, with `debug.api` on, write the session ID of every authenticated request and the CSRF token behind a failed check to `FTL.log`, and at every login the stored password hash with its salt; the `sid` parameter of a request that carries one also appears in the web server log ([GHSA-6c3v-crx4-3m84](https://github.com/pi-hole/FTL/security/advisories/GHSA-6c3v-crx4-3m84), [GHSA-mr56-6wh4-727j](https://github.com/pi-hole/FTL/security/advisories/GHSA-mr56-6wh4-727j)). `pihole_logs_ftl`, `pihole_logs_webserver` and `pihole_logs_dns` returned those lines as they were, so the credentials reached the MCP client and anything it keeps. Each is now shown as `(hidden)`. FTL v6.9.1 no longer writes them. Present since v0.1.0.
+
 ### Fixed
 
 - **A Pi-hole on FTL v6.9 or earlier got no warning about the twelve advisories FTL v6.9.1 fixes.** Pi-hole 2026.12.0, released on 20 December, ships FTL v6.9.1 with fixes for twelve published advisories, three of them rated high, among them application sessions taking over admin sessions through session IDs written to the debug log ([GHSA-6c3v-crx4-3m84](https://github.com/pi-hole/FTL/security/advisories/GHSA-6c3v-crx4-3m84)). `pihole-mcp -check`, `pihole_info_version` and `pihole_padd` now include them, so a v6.9 Pi-hole is told to update and older releases report the full count. The FTL v6.9 test job now runs against v6.9.1, where every tool passes end to end.
