@@ -36,6 +36,7 @@ The release body on GitHub for each tagged version is sourced from the matching 
 ### Added
 
 - **Claude Desktop can install the server from a single file, with no Docker.** Each release now includes an MCP Bundle (`.mcpb`) for macOS, carrying a universal binary for Apple silicon and Intel, and one for Windows. Opening a bundle installs the server and asks for the Pi-hole URL and password, with a switch for read-only mode, in place of editing a configuration file. Both bundles are listed in `SHA256SUMS` under its cosign signature, carry SLSA build provenance, and are published to the MCP Registry beside the container image, so a registry client no longer needs Docker to install from the listing.
+- **The server now logs a warning at every start with `PIHOLE_TLS_SKIP_VERIFY` on.** The setting accepts any certificate, so anyone on the network path could pose as the Pi-hole and read its password, and the Claude Desktop extension offers it as a checkbox. The warning says so, and the checkbox is labelled as insecure.
 
 ## [v0.10.1] - 2026-12-13
 

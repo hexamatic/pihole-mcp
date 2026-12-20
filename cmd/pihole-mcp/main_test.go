@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -268,6 +269,33 @@ func TestWarnIfUnauthenticated(t *testing.T) {
 				}
 			} else if logged != "" {
 				t.Fatalf("want no warning, got %q", logged)
+			}
+		})
+	}
+}
+
+// The Claude Desktop extension offers PIHOLE_TLS_SKIP_VERIFY as a checkbox,
+// so the log has to say what ticking it gives up.
+func TestWarnIfTLSUnverified(t *testing.T) {
+	for _, skip := range []bool{true, false} {
+		t.Run(fmt.Sprint(skip), func(t *testing.T) {
+			var buf bytes.Buffer
+			log.SetOutput(&buf)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+			warnIfTLSUnverified(skip)
+
+			logged := buf.String()
+			if !skip {
+				if logged != "" {
+					t.Fatalf("want no warning, got %q", logged)
+				}
+				return
+			}
+			for _, want := range []string{"PIHOLE_TLS_SKIP_VERIFY", "any certificate", "password"} {
+				if !strings.Contains(logged, want) {
+					t.Errorf("the warning must mention %q, got %q", want, logged)
+				}
 			}
 		})
 	}

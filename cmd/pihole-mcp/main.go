@@ -203,6 +203,7 @@ func run(transport, address string) error {
 	}
 	format.SetLocation(loc)
 	tools.SetBackupDir(cfg.BackupDir)
+	warnIfTLSUnverified(cfg.TLSSkipVerify)
 
 	registry := newRegistry(cfg)
 	defer registry.Close()
@@ -389,6 +390,18 @@ func warnIfUnauthenticated(address string, authEnabled bool) {
 		"Anyone who can reach this port can control your Pi-hole. Set PIHOLE_HTTP_AUTH_TOKEN "+
 		"(or PIHOLE_HTTP_AUTH_TOKEN_FILE), or bind localhost, or put a reverse proxy that authenticates in front. "+
 		"Origin and Host validation does not authenticate anything: both headers are set by the caller.", address)
+}
+
+// warnIfTLSUnverified logs what PIHOLE_TLS_SKIP_VERIFY gives up, every time
+// the server starts with it on. The Claude Desktop extension offers it as a
+// checkbox, and the password crosses the connection it weakens.
+func warnIfTLSUnverified(skip bool) {
+	if !skip {
+		return
+	}
+	log.Printf("warning: PIHOLE_TLS_SKIP_VERIFY is on, so any certificate a Pi-hole presents is accepted. " +
+		"Anyone on the network path could pose as the Pi-hole and read its password. " +
+		"Use it only on a network you control, and prefer a trusted certificate on the Pi-hole.")
 }
 
 // lookupIP resolves a hostname. A variable so tests can exercise the resolved
