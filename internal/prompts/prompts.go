@@ -15,7 +15,9 @@ import (
 // promptNeeds are the tools a prompt's steps use.
 type promptNeeds struct {
 	// core are the tools the prompt cannot do without. It is offered only
-	// when every one of them is.
+	// when every one of them is, so a tool added here takes the prompt away
+	// from every deployment whose toolsets leave that tool out. Put the tool
+	// for a new step in extra unless the prompt cannot work without it.
 	core []string
 	// extra are tools for steps the prompt can do without. When one is not
 	// offered, the prompt names it and says to skip the steps that use it.
