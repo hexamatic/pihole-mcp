@@ -33,6 +33,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 - `github.com/mark3labs/mcp-go` 1.5.0 to 1.10.0. Over HTTP, a request that names no session is now refused with 400 instead of 404. Over SSE, a tool call still running when its client disconnects is now stopped, as it already was over HTTP, since its result can no longer be delivered. Over stdio, a client with more than 105 tool calls outstanding at once (five running and a queue of 100) now gets an error for each call beyond that, where it used to wait, and once 100 of those errors are waiting to be sent, the server stops reading its requests. The upgrade also clears [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026-6911), which dependency scanners report against the module but which is in the SDK's client code, which this server does not use.
 
+### Added
+
+- **Claude Desktop can install the server from a single file, with no Docker.** Each release now includes an MCP Bundle (`.mcpb`) for macOS, carrying a universal binary for Apple silicon and Intel, and one for Windows. Opening a bundle installs the server and asks for the Pi-hole URL and password, with a switch for read-only mode, in place of editing a configuration file. Both bundles are listed in `SHA256SUMS` under its cosign signature, carry SLSA build provenance, and are published to the MCP Registry beside the container image, so a registry client no longer needs Docker to install from the listing.
+
 ## [v0.10.1] - 2026-12-13
 
 ### Highlights

@@ -50,6 +50,27 @@ builds:
     ldflags:
       - -s -w
       - -X github.com/hexamatic/pihole-mcp/internal/server.Version={{.Version}}
+    # The Windows Claude Desktop bundle (.mcpb) is built from the slim
+    # windows/amd64 binary. The hook runs for every target and the script
+    # skips all but that one; see scripts/mcpb-pack.sh for why slim and why
+    # per OS rather than per architecture.
+    hooks:
+      post:
+        - cmd: sh scripts/mcpb-pack.sh "{{ .Target }}" "{{ .Path }}" "{{ .Version }}" dist
+
+# A darwin universal binary of the slim build, used only for the macOS Claude
+# Desktop bundle: the MCPB manifest cannot say which CPU a bundle is for, so a
+# single bundle has to run on both. `replace: false` and a distinct id keep it
+# out of the archives, the cask and the checksums, which select by build id.
+universal_binaries:
+  - id: pihole-mcp-slim-universal
+    ids:
+      - pihole-mcp-slim
+    name_template: pihole-mcp
+    replace: false
+    hooks:
+      post:
+        - cmd: sh scripts/mcpb-pack.sh "{{ .Target }}" "{{ .Path }}" "{{ .Version }}" dist
 
 archives:
   - id: default
@@ -212,6 +233,12 @@ nfpms:
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_SHA256SUMS"
   algorithm: sha256
+  # The Claude Desktop bundles are written by a build hook, not by a goreleaser
+  # pipe, so they are listed here to put them in SHA256SUMS and so under the
+  # cosign signature. publish-mcp.yml reads their hashes from this file for the
+  # registry's fileSha256.
+  extra_files:
+    - glob: ./dist/*.mcpb
 
 # SPDX SBOMs (via syft) for every archive, published as release assets.
 sboms:
@@ -298,5 +325,7 @@ release:
   draft: false
   prerelease: auto
   mode: keep-existing
+  extra_files:
+    - glob: ./dist/*.mcpb
   footer: |
     **Full Changelog**: https://github.com/hexamatic/pihole-mcp/compare/{{ .PreviousTag }}...{{ .Tag }}

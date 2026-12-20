@@ -135,6 +135,57 @@ jobs:
           mv server.tmp.json server.json
           cat server.json
 
+      # The Claude Desktop bundles (.mcpb) are listed as further packages. They
+      # are added here rather than committed in server.json because an mcpb
+      # package names one release's download URL and must carry that file's
+      # SHA-256, neither of which exists until the release does; a committed
+      # entry would point at a missing asset and fail `validate` on every PR.
+      #
+      # The hashes come from the release's SHA256SUMS, and only after its
+      # cosign bundle verifies against the release workflow at this exact tag,
+      # the same check SECURITY.md gives users. The registry stores fileSha256
+      # without checking it and clients trust it, so it must not come from an
+      # unverified download.
+      #
+      # A release without bundles (every one before they were introduced) adds
+      # none, which keeps re-publishing an older version by dispatch working.
+      #
+      # Each bundle reuses the OCI package's variable descriptions except TZ,
+      # whose description is about the container: a native binary uses the
+      # system timezone.
+      - name: Add Claude Desktop bundles to server.json
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          base="https://github.com/hexamatic/pihole-mcp/releases/download/v${VERSION}"
+          sums="pihole-mcp_${VERSION}_SHA256SUMS"
+          curl -fsSL -o "$sums" "${base}/${sums}"
+          curl -fsSL -o "${sums}.sigstore.json" "${base}/${sums}.sigstore.json"
+          cosign verify-blob \
+            --bundle "${sums}.sigstore.json" \
+            --certificate-identity="https://github.com/hexamatic/pihole-mcp/.github/workflows/release.yml@refs/tags/v${VERSION}" \
+            --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+            "$sums"
+
+          bundles=$(grep -E '^[0-9a-f]{64}  pihole-mcp_[^ ]+\.mcpb$' "$sums" || true)
+          if [ -z "$bundles" ]; then
+            echo "No .mcpb bundles in v${VERSION}; publishing the OCI package only"
+            exit 0
+          fi
+
+          printf '%s\n' "$bundles" | while read -r sha file; do
+            jq -n --arg sha "$sha" --arg url "${base}/${file}" --arg v "$VERSION" \
+              '{registryType: "mcpb", identifier: $url, version: $v, fileSha256: $sha, transport: {type: "stdio"}}'
+          done | jq -s '.' > mcpb-packages.json
+
+          jq --slurpfile extra mcpb-packages.json '
+            (.packages[0].environmentVariables | map(select(.name != "TZ"))) as $env
+            | .packages += ($extra[0] | map(. + {environmentVariables: $env}))
+          ' server.json > server.tmp.json
+          mv server.tmp.json server.json
+          rm -f "$sums" "${sums}.sigstore.json" mcpb-packages.json
+          jq '.packages[] | {registryType, identifier, fileSha256}' server.json
+
       # `validate` checks the manifest against the live registry without
       # publishing or authenticating, and catches the server-side rules the
       # published JSON Schema does not encode — a description over 100

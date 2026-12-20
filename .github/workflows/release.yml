@@ -82,7 +82,7 @@ jobs:
         if: always()
         run: |
           shopt -s nullglob
-          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm)
+          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*.mcpb)
           if [ "${#archives[@]}" -eq 0 ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning::dist/ holds no archives — skipping attestation"
@@ -103,6 +103,7 @@ jobs:
             dist/*.zip
             dist/*.deb
             dist/*.rpm
+            dist/*.mcpb
 
       # The archive attestation above lives in GitHub's attestation store and
       # is found by digest, so it needs no release asset. This copy exists for
