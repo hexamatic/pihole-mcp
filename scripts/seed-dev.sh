@@ -17,7 +17,9 @@ PIHOLE_PASSWORD="${PIHOLE_PASSWORD:-test}"
 # Port 1 on the loopback interface: nothing listens there, on any platform.
 UNREACHABLE_LIST="http://127.0.0.1:1/nonexistent-blocklist.txt"
 
-if ! docker inspect "$CONTAINER" >/dev/null 2>&1; then
+# A stopped container passes `docker inspect`, and every `docker exec` below
+# then fails quietly, so check that it is running, not just that it exists.
+if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != "true" ]; then
     echo "error: container '$CONTAINER' is not running — start it with 'just dev-up'" >&2
     exit 1
 fi
