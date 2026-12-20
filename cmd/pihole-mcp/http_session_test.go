@@ -31,6 +31,8 @@ const sessionHeader = "Mcp-Session-Id"
 // other HTTP tests put a stand-in handler behind the middleware, so an mcp-go
 // upgrade that changes how the transport answers, or what it calls the
 // session header, would pass them all.
+//
+//nolint:misspell // MCP protocol method names are wire literals
 func TestServeHTTPCarriesStreamableHTTPSessions(t *testing.T) {
 	fake := piholefake.New()
 	t.Cleanup(fake.Close)
@@ -106,6 +108,8 @@ func TestServeHTTPCarriesStreamableHTTPSessions(t *testing.T) {
 // same machine. It reaches the server over loopback and, by default in Caddy
 // among others, passes on the Host the client asked for. PIHOLE_ALLOWED_ORIGINS
 // decides which of those hosts are served, on both transports.
+//
+//nolint:misspell // MCP protocol method names are wire literals
 func TestServeHTTPAcceptsHostsTheAllowlistNames(t *testing.T) {
 	named := []string{"localhost", "127.0.0.1", "mcp.example.com"}
 	tests := []struct {
@@ -228,6 +232,8 @@ type mcpHTTPClient struct {
 }
 
 // initialize opens a session and returns the id the server issued for it.
+//
+//nolint:misspell // MCP protocol method names are wire literals
 func (c mcpHTTPClient) initialize(t *testing.T) string {
 	t.Helper()
 	status, header, body := c.do(t, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"session-test","version":"1"}}}`)

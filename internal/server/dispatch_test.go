@@ -92,8 +92,19 @@ func dispatchResult(t *testing.T, envelope map[string]any) map[string]any {
 }
 
 // The handshake. "initialize" and "notifications/initialized" are MCP wire
-// literals: the protocol spells them, so the American spelling is mandatory
-// here. .golangci.yml lets the UK-spelling linter accept exactly these words.
+// literals: the protocol spells them, we do not, so the American spelling is
+// mandatory here and the UK-spelling linter is silenced for this function
+// alone rather than repo-wide.
+//
+// Four spellings trip the linter here (the two literals, this comment quoting
+// them, and the test's own name), so one directive on the declaration is
+// tidier than four on separate lines. If more dispatch tests land, the repo
+// already has the better shape for this: the self-mapping extra-words entries
+// in .golangci.yml that neutralise "unauthorized". Adding "initialize",
+// "initialized" and "Initialize" there would retire this directive and keep
+// the UK check live over the prose in between.
+//
+//nolint:misspell // MCP protocol method names are wire literals
 func TestDispatch_Initialize(t *testing.T) {
 	srv := newDispatchServer(t, newDispatchFake(t))
 

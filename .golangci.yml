@@ -38,14 +38,6 @@ linters:
           correction: "unauthorized"
         - typo: "Unauthorized"
           correction: "Unauthorized"
-        # MCP method names, which the protocol spells: "initialize" and
-        # "notifications/initialized".
-        - typo: "initialize"
-          correction: "initialize"
-        - typo: "Initialize"
-          correction: "Initialize"
-        - typo: "initialized"
-          correction: "initialized"
 
 issues:
   max-issues-per-linter: 0
