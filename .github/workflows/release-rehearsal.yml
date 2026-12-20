@@ -50,6 +50,10 @@ on:
       - ".github/workflows/release-rehearsal.yml"
       - "Dockerfile.goreleaser"
       - "scripts/release-notes.sh"
+      # The Claude Desktop bundles are built by a goreleaser hook from these
+      # two files, so a change to either must rehearse the build that uses it.
+      - "scripts/mcpb-pack.sh"
+      - "packaging/mcpb/**"
       # CHANGELOG.md is deliberately NOT here. The changelog enforcer requires
       # every pull request to touch it, so listing it would fire this whole
       # build on every pull request and the path filter would mean nothing.

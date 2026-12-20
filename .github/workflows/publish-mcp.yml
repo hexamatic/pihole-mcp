@@ -173,17 +173,33 @@ jobs:
             exit 0
           fi
 
-          printf '%s\n' "$bundles" | while read -r sha file; do
-            jq -n --arg sha "$sha" --arg url "${base}/${file}" --arg v "$VERSION" \
-              '{registryType: "mcpb", identifier: $url, version: $v, fileSha256: $sha, transport: {type: "stdio"}}'
-          done | jq -s '.' > mcpb-packages.json
+          # A release asset can be replaced after the tag while SHA256SUMS and
+          # its signature still verify, so the signed hash alone does not prove
+          # what the URL serves. Download each bundle from the exact URL being
+          # published and refuse to list it unless the bytes match.
+          printf '%s\n' "$bundles" > bundles.txt
+          : > mcpb-packages.jsonl
+          while read -r sha file; do
+            url="${base}/${file}"
+            curl -fsSL -o bundle.mcpb "$url"
+            got=$(sha256sum bundle.mcpb | cut -d' ' -f1)
+            if [ "$got" != "$sha" ]; then
+              echo "::error::${file} at ${url} has SHA-256 ${got}, but the signed SHA256SUMS says ${sha}"
+              exit 1
+            fi
+            rm -f bundle.mcpb
+            jq -n --arg sha "$sha" --arg url "$url" --arg v "$VERSION" \
+              '{registryType: "mcpb", identifier: $url, version: $v, fileSha256: $sha, transport: {type: "stdio"}}' \
+              >> mcpb-packages.jsonl
+          done < bundles.txt
+          jq -s '.' mcpb-packages.jsonl > mcpb-packages.json
 
           jq --slurpfile extra mcpb-packages.json '
             (.packages[0].environmentVariables | map(select(.name != "TZ"))) as $env
             | .packages += ($extra[0] | map(. + {environmentVariables: $env}))
           ' server.json > server.tmp.json
           mv server.tmp.json server.json
-          rm -f "$sums" "${sums}.sigstore.json" mcpb-packages.json
+          rm -f "$sums" "${sums}.sigstore.json" bundles.txt mcpb-packages.json mcpb-packages.jsonl
           jq '.packages[] | {registryType, identifier, fileSha256}' server.json
 
       # `validate` checks the manifest against the live registry without
