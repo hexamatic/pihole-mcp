@@ -35,10 +35,18 @@ permissions: {}
 jobs:
   publish:
     name: Publish to MCP Registry
-    # On the automatic path, only publish for a successful, tag-triggered release.
+    # On the automatic path, only publish for a successful, tag-triggered run of
+    # this repository's release.yml. workflow_run matches the upstream workflow
+    # by name alone, so a pull request from a fork that adds a workflow called
+    # Release, on a branch named like a version, would otherwise start this
+    # with the version taken from its branch name. The event, repository and
+    # file path rule that out.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.path == '.github/workflows/release.yml' &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     timeout-minutes: 10

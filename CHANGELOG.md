@@ -16,6 +16,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 - **A Pi-hole on FTL v6.9 or earlier got no warning about the twelve advisories FTL v6.9.1 fixes.** Pi-hole 2026.12.0, released on 20 December, ships FTL v6.9.1 with fixes for twelve published advisories, three of them rated high, among them application sessions taking over admin sessions through session IDs written to the debug log ([GHSA-6c3v-crx4-3m84](https://github.com/pi-hole/FTL/security/advisories/GHSA-6c3v-crx4-3m84)). `pihole-mcp -check`, `pihole_info_version` and `pihole_padd` now include them, so a v6.9 Pi-hole is told to update and older releases report the full count. The FTL v6.9 test job now runs against v6.9.1, where every tool passes end to end.
 
+### Security
+
+- **A pull request from a fork could start the MCP Registry publish.** The publish workflow runs when a workflow called Release completes, and it checked only that name and that the branch looked like a version, so a pull request adding a workflow of that name, from a branch named like a version, would start it. The registry listing could then be published during a release, before the release had attested its images. It now runs only for a tag push of this repository's own release workflow. Present since v0.8.1.
+
 ### Dependencies
 
 - cosign v3.1.2 to v3.1.7 for signing and checking releases, which closes several signature verification advisories, with `mcp-publisher` 1.8.7 to 1.8.41, the CodeQL action to v4.39.7, and commitlint, osv-scanner and the Go build image to their current releases
