@@ -12,6 +12,7 @@ A production-grade [MCP](https://modelcontextprotocol.io/) server for [Pi-hole](
 [![codecov](https://codecov.io/gh/hexamatic/pihole-mcp/graph/badge.svg)](https://codecov.io/gh/hexamatic/pihole-mcp)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hexamatic/pihole-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/hexamatic/pihole-mcp)
 [![Go Reference](https://pkg.go.dev/badge/github.com/hexamatic/pihole-mcp.svg)](https://pkg.go.dev/github.com/hexamatic/pihole-mcp)
+[![hexamatic/pihole-mcp MCP server](https://glama.ai/mcp/servers/hexamatic/pihole-mcp/badges/score.svg)](https://glama.ai/mcp/servers/hexamatic/pihole-mcp)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
 </div>
