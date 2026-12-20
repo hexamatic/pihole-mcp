@@ -173,16 +173,6 @@ func suppliedString(req mcp.CallToolRequest, key string) (string, bool) {
 	return s, ok
 }
 
-// suppliedBool reports whether the caller set key, and its value.
-func suppliedBool(req mcp.CallToolRequest, key string) (bool, bool) {
-	v, ok := req.GetArguments()[key]
-	if !ok {
-		return false, false
-	}
-	b, ok := v.(bool)
-	return b, ok
-}
-
 // missingEntry is the reply when an update names an entry that does not
 // exist. FTL's PUT creates the entry in that case and answers "Created or
 // Updated", so an update of a misspelt name used to add a new one and report
@@ -259,9 +249,13 @@ func crudUpdateBody(req mcp.CallToolRequest, current entryFields) (map[string]an
 		}
 		body["comment"] = comment
 	}
-	if enabled, ok := suppliedBool(req, "enabled"); ok {
-		body["enabled"] = enabled
+	// A value that is not true or false is refused rather than read as left
+	// out: "false" used to keep the entry enabled and report it updated.
+	enabled, err := boolArg(req, "enabled", current.enabled)
+	if err != nil {
+		return nil, err
 	}
+	body["enabled"] = enabled
 	return body, nil
 }
 

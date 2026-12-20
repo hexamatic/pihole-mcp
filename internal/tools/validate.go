@@ -278,16 +278,31 @@ func wholeNumberArg(req mcp.CallToolRequest, key string) (n int, given bool, err
 // boolArg reads an optional true-or-false argument, which is def when the
 // argument is absent or JSON null.
 //
-// mcp-go's GetBool returns the default for any value it cannot read, and
-// input schema validation is off (see internal/server), so a flag given as
-// "no" or "yes" did whatever its default said. Where the default is true,
-// that widened what a tool changed. A string strconv.ParseBool reads, and the
-// numbers 0 and 1, are accepted, as GetBool accepted them.
+// mcp-go's GetBool returns the default for any value it cannot read, and its
+// RequireBool reads any number but 0 as true. Input schema validation is off
+// (see internal/server), so a flag given as "no" did whatever its default
+// said, and where the default is true that widened what a tool changed. A
+// string strconv.ParseBool reads is accepted, as both accepted it. A number
+// is not: JSON decoding has already rounded it, so 0.99999999999999999
+// arrives as exactly 1.
 func boolArg(req mcp.CallToolRequest, key string, def bool) (bool, error) {
 	raw, ok := req.GetArguments()[key]
 	if !ok || raw == nil {
 		return def, nil
 	}
+	return parseBoolArg(key, raw)
+}
+
+// requireBoolArg reads a true-or-false argument the caller must give.
+func requireBoolArg(req mcp.CallToolRequest, key string) (bool, error) {
+	raw, ok := req.GetArguments()[key]
+	if !ok || raw == nil {
+		return false, fmt.Errorf("Parameter '%s' is required (true or false)", key) //nolint:staticcheck // user-facing tool error text, not a Go error convention
+	}
+	return parseBoolArg(key, raw)
+}
+
+func parseBoolArg(key string, raw any) (bool, error) {
 	switch v := raw.(type) {
 	case bool:
 		return v, nil
@@ -295,12 +310,8 @@ func boolArg(req mcp.CallToolRequest, key string, def bool) (bool, error) {
 		if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
 			return b, nil
 		}
-	case float64:
-		if v == 0 || v == 1 {
-			return v == 1, nil
-		}
 	}
-	return def, fmt.Errorf("%s must be true or false (got %s)", key, argText(raw))
+	return false, fmt.Errorf("%s must be true or false (got %s)", key, argText(raw))
 }
 
 // requireID reads the record ID a destructive tool acts on: a whole number,

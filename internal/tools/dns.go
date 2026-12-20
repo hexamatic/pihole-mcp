@@ -75,9 +75,9 @@ func dnsSetBlockingHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		blocking, err := req.RequireBool("blocking")
+		blocking, err := requireBoolArg(req, "blocking")
 		if err != nil {
-			return mcp.NewToolResultError("Parameter 'blocking' is required (true or false)"), nil
+			return mcp.NewToolResultError(err.Error()), nil
 		}
 
 		body := pihole.BlockingRequest{Blocking: blocking}

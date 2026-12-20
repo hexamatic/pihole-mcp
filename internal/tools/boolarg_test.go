@@ -30,8 +30,8 @@ func TestBoolArg(t *testing.T) {
 		{"the string false", map[string]any{"flag": "false"}, true, false, false},
 		{"the string TRUE, spaced", map[string]any{"flag": " TRUE "}, false, true, false},
 		{"the string 0", map[string]any{"flag": "0"}, true, false, false},
-		{"the number 0", map[string]any{"flag": 0.0}, true, false, false},
-		{"the number 1", map[string]any{"flag": 1.0}, false, true, false},
+		{"the number 0", map[string]any{"flag": 0.0}, true, false, true},
+		{"the number 1, which may have been 0.99999999999999999", map[string]any{"flag": 1.0}, false, false, true},
 		{"no", map[string]any{"flag": "no"}, true, false, true},
 		{"yes", map[string]any{"flag": "yes"}, false, false, true},
 		{"an empty string", map[string]any{"flag": ""}, true, false, true},
@@ -116,8 +116,9 @@ func TestWriteToolsRefuseAnUnreadableFlag(t *testing.T) {
 }
 
 // TestNoLenientBoolReads keeps the class closed: mcp-go's GetBool turns any
-// value it cannot read into the default, so a tool reads its true-or-false
-// arguments with boolArg, which refuses them instead.
+// value it cannot read into the default and RequireBool reads any number but 0
+// as true, so a tool reads its true-or-false arguments with boolArg or
+// requireBoolArg, which refuse them instead.
 func TestNoLenientBoolReads(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -133,10 +134,50 @@ func TestNoLenientBoolReads(t *testing.T) {
 			t.Fatalf("parsing %s: %v", name, err)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "GetBool" {
-				t.Errorf("%s: reads a flag with GetBool; use boolArg, which refuses a value that is not true or false", fset.Position(sel.Pos()))
+			if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "GetBool" || sel.Sel.Name == "RequireBool") {
+				t.Errorf("%s: reads a flag with %s; use boolArg or requireBoolArg, which refuse a value that is not true or false", fset.Position(sel.Pos()), sel.Sel.Name)
 			}
 			return true
+		})
+	}
+}
+
+// An update used to treat an enabled it could not read as left out, so
+// enabled "false" kept the entry enabled and the tool reported it updated.
+func TestDomainsUpdate_EnabledGivenAsAString(t *testing.T) {
+	route := map[string]any{
+		"/domains/deny/exact/example.com": map[string]any{"domains": []any{map[string]any{"domain": "example.com", "type": "deny", "kind": "exact", "comment": "old", "enabled": true}}},
+	}
+	args := func(enabled any) map[string]any {
+		return map[string]any{"type": "deny", "kind": "exact", "domain": "example.com", "enabled": enabled}
+	}
+
+	t.Run("false is read as false", func(t *testing.T) {
+		rec := piholeHandler(route)
+		callTool(t, domainsUpdateHandler, newTestClient(t, rec), args("false"))
+		rec.Only(t, "PUT", "/domains/deny/exact/example.com").AssertField(t, "enabled", false)
+	})
+	t.Run("a value that is neither is refused", func(t *testing.T) {
+		rec := piholeHandler(route)
+		text := callToolExpectError(t, domainsUpdateHandler, newTestClient(t, rec), args("off"))
+		if !strings.Contains(text, "enabled must be true or false") {
+			t.Errorf("expected the refusal to name enabled, got: %s", text)
+		}
+		rec.AssertNone(t, "PUT", "/domains/deny/exact/example.com")
+	})
+}
+
+// blocking is required, and mcp-go's RequireBool read any number but 0 as
+// true, so -1 switched blocking on and reported it.
+func TestDNSSetBlocking_RefusesANumber(t *testing.T) {
+	for _, v := range []any{-1.0, 2.0, 1.0} {
+		t.Run(fmt.Sprint(v), func(t *testing.T) {
+			rec := piholeHandler(map[string]any{"/dns/blocking": map[string]any{"blocking": "enabled", "timer": nil}})
+			text := callToolExpectError(t, dnsSetBlockingHandler, newTestClient(t, rec), map[string]any{"blocking": v})
+			if !strings.Contains(text, "blocking must be true or false") {
+				t.Errorf("expected the refusal to name blocking, got: %s", text)
+			}
+			rec.AssertNone(t, "POST", "/dns/blocking")
 		})
 	}
 }
