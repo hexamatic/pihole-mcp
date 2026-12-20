@@ -44,7 +44,7 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ### Fixed
 
-- **`pihole_teleporter_import`'s plan could name the wrong gravity database when `files.gravity` is set by an environment variable.** From FTL v6.8, an import keeps a setting forced through `FTLCONF_files_gravity`, so the `files.gravity` in the archive's `pihole.toml` does not change which entry Pi-hole takes the lists, rules, groups and clients from. The plan followed the archive's setting anyway, and listed as imported an entry Pi-hole skips, and as skipped the one it imports. It now checks whether the setting is forced and, on FTL v6.8 or later, says that the archive's setting is ignored; when it cannot read the release, it names both entries. Present since v0.10.0.
+- **`pihole_teleporter_import`'s plan could name the wrong gravity database when `files.gravity` is set by an environment variable.** From FTL v6.8, an import keeps a setting forced through `FTLCONF_files_gravity`, so the `files.gravity` in the archive's `pihole.toml` does not change which entry Pi-hole takes the lists, rules, groups and clients from. The plan followed the archive's setting anyway, and listed as imported an entry Pi-hole skips, and as skipped the one it imports. It now checks whether the setting is forced and, on FTL v6.8 or later, says that the archive's setting is ignored; when it cannot read the release, each entry whose fate depends on it says what each release does with it. Present since v0.10.0.
 
 ## [v0.10.1] - 2026-12-13
 
