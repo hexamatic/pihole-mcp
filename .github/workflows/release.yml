@@ -44,7 +44,7 @@ jobs:
       # with the args in .goreleaser.yaml and with the pin in the rehearsal.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: "v3.1.2"
+          cosign-release: "v3.1.7"
 
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 

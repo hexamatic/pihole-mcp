@@ -66,7 +66,7 @@ Allowed types: `feat`, `fix`, `docs`, `test`, `ci`, `chore`, `refactor`, `perf`,
 
 **Enforcement:**
 - **Locally:** the lefthook `commit-msg` hook validates every commit subject against the Conventional Commits regex *before the commit is created*. Rejected commits never enter history. Zero external dependencies, pure shell.
-- **In CI:** [`wagoid/commitlint-github-action`](https://github.com/wagoid/commitlint-github-action) runs on every PR (`.github/workflows/commitlint.yml`) and blocks the merge if any commit fails. Configuration lives in `commitlint.config.mjs` (extends `@commitlint/config-conventional`). The CI check is stricter than the local regex (validates body/footer rules in addition to the subject).
+- **In CI:** [commitlint](https://commitlint.js.org/) runs on every PR (`.github/workflows/commitlint.yml`) against the commits the PR adds, and the check fails if any of them does not follow the convention. Configuration lives in `commitlint.config.mjs` (extends `@commitlint/config-conventional`). The CI check is stricter than the local regex (validates body/footer rules in addition to the subject).
 
 The release pipeline also depends on these prefixes: `feat:` lands under "Features" in goreleaser's fallback changelog, `fix:` under "Bug Fixes", `docs:`/`test:`/`ci:`/`chore:` are filtered out. Plain-sentence subjects fall into a generic "Other" group that produces unhelpful release notes.
 

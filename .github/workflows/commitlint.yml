@@ -58,6 +58,6 @@ jobs:
           from="$(git merge-base "$BASE" "$HEAD")"
           echo "Linting ${from}..${HEAD} ($(git rev-list --count "${from}..${HEAD}") commits)"
           npx --yes \
-            -p @commitlint/cli@21.2.2 \
-            -p @commitlint/config-conventional@21.2.2 \
+            -p @commitlint/cli@21.3.0 \
+            -p @commitlint/config-conventional@21.3.0 \
             commitlint --from "$from" --to "$HEAD" --config commitlint.config.mjs --verbose
