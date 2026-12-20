@@ -25,6 +25,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 - cosign v3.1.2 to v3.1.7 for signing and checking releases, which closes several signature verification advisories, with `mcp-publisher` 1.8.7 to 1.8.41, the CodeQL action to v4.39.7, and commitlint, osv-scanner and the Go build image to their current releases
 
+### Dependencies
+
+- `github.com/mark3labs/mcp-go` 1.5.0 to 1.10.0. Over HTTP, a request that names no session is now refused with 400 instead of 404. Over SSE, a tool call still running when its client disconnects is now stopped, as it already was over HTTP, since its result can no longer be delivered. The upgrade also clears [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026-6911), which dependency scanners report against the module but which is in the SDK's client code, which this server does not use.
+
 ## [v0.10.1] - 2026-12-13
 
 ### Highlights
