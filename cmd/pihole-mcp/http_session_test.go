@@ -11,9 +11,9 @@ import (
 
 	"github.com/hexamatic/pihole-mcp/internal/config"
 	"github.com/hexamatic/pihole-mcp/internal/middleware"
+	"github.com/hexamatic/pihole-mcp/internal/pihole"
 	"github.com/hexamatic/pihole-mcp/internal/pihole/piholefake"
 	piholeserver "github.com/hexamatic/pihole-mcp/internal/server"
-	"github.com/mark3labs/mcp-go/server"
 )
 
 // sessionTestToken is a placeholder for the bearer token the test server
@@ -44,21 +44,8 @@ func TestServeHTTPCarriesStreamableHTTPSessions(t *testing.T) {
 		AllowedOrigins: []string{"localhost", "127.0.0.1"},
 		HTTPAuthToken:  sessionTestToken,
 	}
-	registry := newRegistry(cfg)
-	t.Cleanup(registry.Close)
-	h := server.NewStreamableHTTPServer(piholeserver.New(registry))
-
-	address := freeAddress(t)
-	done := make(chan error, 1)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer func() {
-		if err := <-done; err != nil {
-			t.Errorf("serveHTTPContext returned %v", err)
-		}
-	}()
-	defer cancel()
-	go func() { done <- serveHTTPContext(ctx, cfg, address, h, h.CloseSessions) }()
-	waitForListener(t, address)
+	h := newStreamableHTTPHandler(piholeserver.New(newTestRegistry(t, cfg)))
+	address := startHTTPServer(t, cfg, h, h.CloseSessions)
 
 	c := mcpHTTPClient{url: "http://" + address + "/mcp"}
 
@@ -113,6 +100,126 @@ func TestServeHTTPCarriesStreamableHTTPSessions(t *testing.T) {
 	if status, body := c.post(t, b, `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`); status != http.StatusOK {
 		t.Fatalf("session b after session a ran out: status = %d, want %d\n%s", status, http.StatusOK, body)
 	}
+}
+
+// TestServeHTTPAcceptsHostsTheAllowlistNames covers a reverse proxy on the
+// same machine. It reaches the server over loopback and, by default in Caddy
+// among others, passes on the Host the client asked for. PIHOLE_ALLOWED_ORIGINS
+// decides which of those hosts are served, on both transports.
+func TestServeHTTPAcceptsHostsTheAllowlistNames(t *testing.T) {
+	named := []string{"localhost", "127.0.0.1", "mcp.example.com"}
+	tests := []struct {
+		name    string
+		allowed []string
+		host    string
+		want    int
+	}{
+		{"a host the allowlist names", named, "mcp.example.com", http.StatusOK},
+		{"any host with enforcement switched off", []string{"*"}, "mcp.example.com", http.StatusOK},
+		{"a host the allowlist does not name", named, "elsewhere.example", http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{
+				Instances:      []config.InstanceConfig{{Name: "primary", URL: "http://127.0.0.1:1", Password: "x"}},
+				RequestTimeout: 5 * time.Second,
+				AllowedOrigins: tt.allowed,
+				HTTPAuthToken:  sessionTestToken,
+			}
+
+			t.Run("http", func(t *testing.T) {
+				h := newStreamableHTTPHandler(piholeserver.New(newTestRegistry(t, cfg)))
+				address := startHTTPServer(t, cfg, h, h.CloseSessions)
+				req := newAuthorisedRequest(t, http.MethodPost, "http://"+address+"/mcp",
+					`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"host-test","version":"1"}}}`)
+				req.Host = tt.host
+				if status, body := send(t, req); status != tt.want {
+					t.Fatalf("status = %d, want %d\n%s", status, tt.want, body)
+				}
+			})
+
+			t.Run("sse", func(t *testing.T) {
+				h := newSSEHandler(piholeserver.New(newTestRegistry(t, cfg)))
+				address := startHTTPServer(t, cfg, h, func(context.Context) { h.CloseSessions() })
+				// The event stream stays open, so only the status is read.
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				req := newAuthorisedRequest(t, http.MethodGet, "http://"+address+"/sse", "")
+				req = req.WithContext(ctx)
+				req.Host = tt.host
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatalf("GET /sse: %v", err)
+				}
+				status := resp.StatusCode
+				_ = resp.Body.Close()
+				if status != tt.want {
+					t.Fatalf("status = %d, want %d", status, tt.want)
+				}
+			})
+		})
+	}
+}
+
+// newTestRegistry builds the registry cfg describes and closes it after the
+// test.
+func newTestRegistry(t *testing.T, cfg *config.Config) *pihole.Registry {
+	t.Helper()
+	registry := newRegistry(cfg)
+	t.Cleanup(registry.Close)
+	return registry
+}
+
+// startHTTPServer serves h through serveHTTPContext, the middleware chain
+// included, on a loopback address it returns. The server is shut down, and
+// its error checked, when the test ends.
+func startHTTPServer(t *testing.T, cfg *config.Config, h http.Handler, closeSessions func(context.Context)) string {
+	t.Helper()
+	address := freeAddress(t)
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { done <- serveHTTPContext(ctx, cfg, address, h, closeSessions) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("serveHTTPContext returned %v", err)
+		}
+	})
+	waitForListener(t, address)
+	return address
+}
+
+// newAuthorisedRequest builds a request carrying the test server's bearer
+// token, and an MCP JSON-RPC body when body is not empty.
+func newAuthorisedRequest(t *testing.T, method, url, body string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+sessionTestToken)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+	} else {
+		req.Header.Set("Accept", "text/event-stream")
+	}
+	return req
+}
+
+// send performs req and returns the reply's status and body.
+func send(t *testing.T, req *http.Request) (int, string) {
+	t.Helper()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", req.Method, req.URL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the reply: %v", err)
+	}
+	return resp.StatusCode, string(raw)
 }
 
 // mcpHTTPClient sends MCP requests the way a Streamable HTTP client does.

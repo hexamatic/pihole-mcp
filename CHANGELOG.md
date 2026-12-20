@@ -25,6 +25,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 - cosign v3.1.2 to v3.1.7 for signing and checking releases, which closes several signature verification advisories, with `mcp-publisher` 1.8.7 to 1.8.41, the CodeQL action to v4.39.7, and commitlint, osv-scanner and the Go build image to their current releases
 
+### Fixed
+
+- **Behind a reverse proxy on the same machine, the HTTP and SSE transports refused requests that `PIHOLE_ALLOWED_ORIGINS` allowed.** A proxy such as Caddy connects over loopback and passes on the Host the client asked for. The MCP SDK refused any Host that was not loopback on a loopback connection, after the allowlist had already accepted it, so the proxy got 403 for a host the allowlist names, and even with enforcement switched off with `*`, the setting the README suggests behind a reverse proxy. The allowlist is now the only Host check, as documented, and it still applies to every connection. Present since v0.6.0.
+
 ### Dependencies
 
 - `github.com/mark3labs/mcp-go` 1.5.0 to 1.10.0. Over HTTP, a request that names no session is now refused with 400 instead of 404. Over SSE, a tool call still running when its client disconnects is now stopped, as it already was over HTTP, since its result can no longer be delivered. Over stdio, a client with more than 105 tool calls outstanding at once (five running and a queue of 100) now gets an error for each call beyond that, where it used to wait, and once 100 of those errors are waiting to be sent, the server stops reading its requests. The upgrade also clears [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026-6911), which dependency scanners report against the module but which is in the SDK's client code, which this server does not use.

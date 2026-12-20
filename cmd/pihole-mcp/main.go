@@ -229,16 +229,34 @@ func run(transport, address string) error {
 		return server.ServeStdio(srv)
 
 	case "http":
-		h := server.NewStreamableHTTPServer(srv)
+		h := newStreamableHTTPHandler(srv)
 		return serveHTTP(cfg, address, h, h.CloseSessions)
 
 	case "sse":
-		h := server.NewSSEServer(srv)
+		h := newSSEHandler(srv)
 		return serveHTTP(cfg, address, h, func(context.Context) { h.CloseSessions() })
 
 	default:
 		return fmt.Errorf("unknown transport: %s (expected stdio, http, or sse)", transport)
 	}
+}
+
+// newStreamableHTTPHandler builds the `http` transport's handler, and
+// newSSEHandler the `sse` one.
+//
+// Both switch off mcp-go's own Host check, because serveHTTPContext puts the
+// PIHOLE_ALLOWED_ORIGINS check in front of them, on every connection, and that
+// is the one the documentation describes. mcp-go's refused any Host that was
+// not loopback on a loopback connection, which is how a reverse proxy on the
+// same machine connects, so the proxy got 403 for a host the allowlist named,
+// and even with enforcement switched off with '*'. Only serve these handlers
+// through serveHTTPContext.
+func newStreamableHTTPHandler(srv *server.MCPServer) *server.StreamableHTTPServer {
+	return server.NewStreamableHTTPServer(srv, server.WithDisableLocalhostProtection(true))
+}
+
+func newSSEHandler(srv *server.MCPServer) *server.SSEServer {
+	return server.NewSSEServer(srv, server.WithSSEDisableLocalhostProtection(true))
 }
 
 // serveHTTP wraps an MCP HTTP/SSE handler with the configured middleware
