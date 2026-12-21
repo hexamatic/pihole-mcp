@@ -287,6 +287,11 @@ func domainsUpdateHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			domain = asciiLower(domain)
 		}
 
+		update, err := readEntryUpdate(req)
+		if err != nil {
+			return mcp.NewToolResultError("Invalid " + err.Error()), nil
+		}
+
 		path := fmt.Sprintf("/domains/%s/%s/%s", t, k, pihole.EscapePathSegment(domain))
 
 		// The PUT replaces comment and enabled together, so whichever the
@@ -301,10 +306,7 @@ func domainsUpdateHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 		current := entryFields{comment: existing.Domains[0].Comment, enabled: existing.Domains[0].Enabled}
 
-		body, err := crudUpdateBody(req, current)
-		if err != nil {
-			return mcp.NewToolResultError("Invalid " + err.Error()), nil
-		}
+		body := update.body(current)
 		if res := applyGroups(ctx, c, req, body); res != nil {
 			return res, nil
 		}

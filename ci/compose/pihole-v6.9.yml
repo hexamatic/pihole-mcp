@@ -1,4 +1,4 @@
-# Pi-hole pair for the CI integration job: FTL v6.9 (pihole/pihole:2026.11.0).
+# Pi-hole pair for the CI integration job: FTL v6.9.1 (pihole/pihole:2026.12.0).
 # The current release. Dependabot's docker-compose updates keep this tag moving.
 # No volumes or blocklist download, so both start in seconds.
 # Usage: docker compose -f ci/compose/pihole-v6.9.yml up -d --wait
@@ -9,7 +9,7 @@
 
 services:
   pihole:
-    image: pihole/pihole:2026.11.0
+    image: pihole/pihole:2026.12.0
     ports:
       - "8081:80"
     environment:
@@ -27,7 +27,7 @@ services:
 
   # Second instance for multi-instance routing, aggregation, and sync tests.
   pihole-secondary:
-    image: pihole/pihole:2026.11.0
+    image: pihole/pihole:2026.12.0
     ports:
       - "8082:80"
     environment:

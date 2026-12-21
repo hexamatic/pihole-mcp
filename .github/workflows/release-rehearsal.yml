@@ -50,6 +50,10 @@ on:
       - ".github/workflows/release-rehearsal.yml"
       - "Dockerfile.goreleaser"
       - "scripts/release-notes.sh"
+      # The Claude Desktop bundles are built by a goreleaser hook from these
+      # two files, so a change to either must rehearse the build that uses it.
+      - "scripts/mcpb-pack.sh"
+      - "packaging/mcpb/**"
       # CHANGELOG.md is deliberately NOT here. The changelog enforcer requires
       # every pull request to touch it, so listing it would fire this whole
       # build on every pull request and the path filter would mean nothing.
@@ -96,7 +100,7 @@ jobs:
       # rehearsal is that it runs the same cosign the tag will.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: "v3.1.2"
+          cosign-release: "v3.1.7"
 
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
@@ -177,6 +181,19 @@ jobs:
           expect '*_SHA256SUMS'     1 'checksum file'
           expect '*.sigstore.json'  1 'cosign signature bundle (sign.Pipe)'
           expect '*.sbom.json'     12 'syft SBOMs (one per archive)'
+          expect '*.mcpb'           2 'Claude Desktop bundles (darwin universal, windows amd64)'
+
+          # The bundles come from a build hook and reach SHA256SUMS only through
+          # checksum.extra_files, whose glob matches nothing without complaint.
+          # publish-mcp.yml takes each bundle's fileSha256 from that file, so a
+          # bundle missing from it would publish no registry entry at all.
+          n=$(grep -c '\.mcpb$' dist/*_SHA256SUMS || true)
+          if [ "$n" -lt 2 ]; then
+            echo "::error::SHA256SUMS lists $n .mcpb bundle(s), expected 2"
+            fail=1
+          else
+            echo "ok: SHA256SUMS lists $n .mcpb bundles"
+          fi
 
           # These two generate into subdirectories, and their absence is the
           # quiet kind: goreleaser writes no error when a repository block's

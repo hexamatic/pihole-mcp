@@ -12,6 +12,7 @@ A production-grade [MCP](https://modelcontextprotocol.io/) server for [Pi-hole](
 [![codecov](https://codecov.io/gh/hexamatic/pihole-mcp/graph/badge.svg)](https://codecov.io/gh/hexamatic/pihole-mcp)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hexamatic/pihole-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/hexamatic/pihole-mcp)
 [![Go Reference](https://pkg.go.dev/badge/github.com/hexamatic/pihole-mcp.svg)](https://pkg.go.dev/github.com/hexamatic/pihole-mcp)
+[![hexamatic/pihole-mcp MCP server](https://glama.ai/mcp/servers/hexamatic/pihole-mcp/badges/score.svg)](https://glama.ai/mcp/servers/hexamatic/pihole-mcp)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
 </div>
@@ -78,8 +79,19 @@ io.github.hexamatic/pihole-mcp
 ```
 
 Clients that support registry install can add it by that name and will prompt for
-`PIHOLE_URL` and `PIHOLE_PASSWORD`. The listing points at the `ghcr.io` image, so the
-client needs a working Docker.
+`PIHOLE_URL` and `PIHOLE_PASSWORD`. The listing offers the `ghcr.io` image, which needs a
+working Docker, and the Claude Desktop bundles below, which do not.
+
+### Claude Desktop extension
+
+Each release includes an MCP Bundle (`.mcpb`) for Claude Desktop:
+
+| File | For |
+|---|---|
+| `pihole-mcp_X.Y.Z_darwin_universal.mcpb` | macOS 13 or later, Apple silicon and Intel |
+| `pihole-mcp_X.Y.Z_windows_amd64.mcpb` | Windows (Windows on Arm runs it through emulation) |
+
+Download the one for your system from the [Releases](https://github.com/hexamatic/pihole-mcp/releases) page and open it, or drag it onto the Claude Desktop window. Claude Desktop asks for your Pi-hole's URL (including `http://`) and password, with a switch for [read-only mode](#scoping-the-tool-surface), and runs the server directly: no Docker, no runtime and no configuration file to edit. Then check that the extension is switched on under Settings > Extensions; until it is, Claude Desktop has no Pi-hole tools to call. The bundles carry the slim build, so OpenTelemetry is not included. Both are listed in the release's `SHA256SUMS`, so the signature check in [SECURITY.md](SECURITY.md#verifying-release-artefacts) covers them.
 
 ### Homebrew
 

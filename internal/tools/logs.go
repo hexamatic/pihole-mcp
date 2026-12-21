@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -24,6 +25,35 @@ const (
 // the lines of its own log (src/log.c). dnsmasq and web server lines carry
 // no priority.
 var logLevels = []string{"EMERG", "ALERT", "CRIT", "ERROR", "WARNING"}
+
+// logSecrets are the credentials FTL v6.9 and earlier write to their logs
+// with debug.api or debug.config on, each with what replaces it. Every
+// authenticated session can read those logs, and FTL v6.9.1 stopped writing
+// them (GHSA-6c3v-crx4-3m84, GHSA-mr56-6wh4-727j); until a Pi-hole runs it,
+// the log tools hide them. The patterns follow the log calls v6.9.1 changed.
+var logSecrets = []struct {
+	re   *regexp.Regexp
+	with string
+}{
+	// A session ID or CSRF token: Read sid="..." from cookie, sid = ... and
+	// csrf = ... in a database error, and the sid parameter of a logged
+	// request, query string, redirect or access log line.
+	{regexp.MustCompile(`(?i)\b(sid|csrf)(\s*=\s*"?)[^"&\s]+`), `${1}${2}(hidden)`},
+	// A CSRF mismatch logs the token received and the one expected.
+	{regexp.MustCompile(`(API Authentication: FAIL \([^,]*, received ")[^"]*(", expected ")[^"]*`), `${1}(hidden)${2}(hidden)`},
+	// A stored password hash, as parsed at login or set by a password change
+	// (always BALLOON-SHA256), then its salt and hash on lines of their own.
+	{regexp.MustCompile(`\$BALLOON-SHA256\$[^\s'"]*`), `(hidden)`},
+	{regexp.MustCompile(`(-> (?:Salt|Hash): ')[^']*`), `${1}(hidden)`},
+}
+
+// hideLogSecrets replaces the credentials in one log line with (hidden).
+func hideLogSecrets(line string) string {
+	for _, s := range logSecrets {
+		line = s.re.ReplaceAllString(line, s.with)
+	}
+	return line
+}
 
 // RegisterLogs registers log retrieval tools.
 func RegisterLogs(s *server.MCPServer, r *pihole.Registry) {
@@ -126,7 +156,7 @@ func logHandler(r *pihole.Registry, endpoint string, levels bool) server.ToolHan
 			if p := deref(e.Priority); p != "" {
 				b.WriteString(p + " ")
 			}
-			b.WriteString(format.Untrusted(e.Message) + "\n")
+			b.WriteString(format.Untrusted(hideLogSecrets(e.Message)) + "\n")
 		}
 		b.WriteString(next)
 		return mcp.NewToolResultText(b.String()), nil

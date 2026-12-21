@@ -17,7 +17,9 @@ PIHOLE_PASSWORD="${PIHOLE_PASSWORD:-test}"
 # Port 1 on the loopback interface: nothing listens there, on any platform.
 UNREACHABLE_LIST="http://127.0.0.1:1/nonexistent-blocklist.txt"
 
-if ! docker inspect "$CONTAINER" >/dev/null 2>&1; then
+# A stopped container passes `docker inspect`, and every `docker exec` below
+# then fails quietly, so check that it is running, not just that it exists.
+if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != "true" ]; then
     echo "error: container '$CONTAINER' is not running — start it with 'just dev-up'" >&2
     exit 1
 fi
@@ -39,10 +41,14 @@ googleadservices.com
 ads.yahoo.com
 adservice.google.com"
 
+# query sends one lookup and counts it as answered when dig gets a reply. A
+# blocked domain's 0.0.0.0 and an NXDOMAIN are replies, so they count; dig
+# fails only when nothing answered, which is also when FTL logged nothing.
+answered=0
 query() {
-    # Failures are expected and fine — a blocked domain returns 0.0.0.0 and an
-    # upstream hiccup should not abort seeding. We only care that FTL logged it.
-    docker exec "$CONTAINER" dig +tries=1 +time=2 +short @127.0.0.1 "$1" A >/dev/null 2>&1 || true
+    if docker exec "$CONTAINER" dig +tries=1 +time=2 +short @127.0.0.1 "$1" "${2:-A}" >/dev/null 2>&1; then
+        answered=$((answered + 1))
+    fi
 }
 
 printf 'Seeding %s with DNS queries...\n' "$CONTAINER"
@@ -55,16 +61,24 @@ done
 
 # A couple of AAAA and a deliberate NXDOMAIN, so query_types and the reply
 # breakdown are not uniformly A/IP.
-docker exec "$CONTAINER" dig +tries=1 +time=2 +short @127.0.0.1 github.com AAAA >/dev/null 2>&1 || true
-docker exec "$CONTAINER" dig +tries=1 +time=2 +short @127.0.0.1 cloudflare.com AAAA >/dev/null 2>&1 || true
-docker exec "$CONTAINER" dig +tries=1 +time=2 +short @127.0.0.1 this-domain-does-not-exist.invalid A >/dev/null 2>&1 || true
+query github.com AAAA
+query cloudflare.com AAAA
+query this-domain-does-not-exist.invalid
 count=$((count + 3))
+
+# One unanswered lookup is an upstream hiccup. None answered means FTL is not
+# serving DNS in this container, and the fixtures and tests that read the
+# query history would then pass over an empty one.
+if [ "$answered" -eq 0 ]; then
+    echo "error: none of the $count DNS queries got an answer from '$CONTAINER'; check that FTL is running in it ('docker logs $CONTAINER')" >&2
+    exit 1
+fi
 
 # FTL batches writes to its in-memory stats; give it a moment to settle before
 # anything reads them back.
 sleep 2
 
-printf 'Seeded %d queries.\n' "$count"
+printf 'Seeded %d queries (%d answered).\n' "$count" "$answered"
 
 # A Pi-hole in good health reports no diagnostic messages, so /info/messages
 # comes back empty and neither pihole_info_messages nor

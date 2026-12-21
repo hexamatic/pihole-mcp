@@ -1,0 +1,68 @@
+{
+  "manifest_version": "0.3",
+  "name": "pihole-mcp",
+  "display_name": "Pi-hole",
+  "version": "__VERSION__",
+  "description": "Manage Pi-hole v6: DNS blocking, domains, clients, query analysis, DHCP and local DNS records.",
+  "long_description": "Inspect and manage a Pi-hole v6 through its REST API: blocking status and timers, allow and deny lists, groups, clients, the query log, statistics, DHCP leases, network devices, local DNS records, configuration and teleporter backups. Turn on read-only mode to expose only the tools that cannot change anything; it is enforced on every call, not just the tool list.",
+  "author": {
+    "name": "hexamatic",
+    "url": "https://github.com/hexamatic"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hexamatic/pihole-mcp"
+  },
+  "homepage": "https://github.com/hexamatic/pihole-mcp",
+  "documentation": "https://github.com/hexamatic/pihole-mcp#readme",
+  "support": "https://github.com/hexamatic/pihole-mcp/blob/main/SUPPORT.md",
+  "icon": "icon.png",
+  "license": "MIT",
+  "keywords": ["pi-hole", "pihole", "dns", "adblock", "homelab", "self-hosted"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/__BINARY__",
+    "mcp_config": {
+      "command": "${__dirname}/server/__BINARY__",
+      "args": [],
+      "env": {
+        "PIHOLE_URL": "${user_config.url}",
+        "PIHOLE_PASSWORD": "${user_config.password}",
+        "PIHOLE_READ_ONLY": "${user_config.read_only}",
+        "PIHOLE_TLS_SKIP_VERIFY": "${user_config.tls_skip_verify}"
+      }
+    }
+  },
+  "compatibility": {
+    "platforms": ["__PLATFORM__"]
+  },
+  "user_config": {
+    "url": {
+      "type": "string",
+      "title": "Pi-hole URL",
+      "description": "Address of your Pi-hole web interface, including http:// or https://, for example http://192.168.1.2",
+      "required": true
+    },
+    "password": {
+      "type": "string",
+      "title": "Password",
+      "description": "A Pi-hole application password (recommended; it works with two-factor authentication on) or the admin password.",
+      "required": true,
+      "sensitive": true
+    },
+    "read_only": {
+      "type": "boolean",
+      "title": "Read-only mode",
+      "description": "Expose only inspection tools. Every tool that can change Pi-hole is hidden and rejected if called.",
+      "required": false,
+      "default": false
+    },
+    "tls_skip_verify": {
+      "type": "boolean",
+      "title": "Skip certificate checks (insecure)",
+      "description": "Accepts any certificate, so anyone on the network path could pose as your Pi-hole and read its password. Turn on only for a self-signed certificate on a network you control; a trusted certificate is the better fix.",
+      "required": false,
+      "default": false
+    }
+  }
+}

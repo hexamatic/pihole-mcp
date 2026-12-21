@@ -225,6 +225,26 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			mode = s
 		}
 
+		// Every flag is read before anything else happens, and one that is not
+		// true or false refuses the import: each defaults to true, so reading it
+		// as the default would widen what the import replaces. A flag left out
+		// takes its default, but one given as null is refused, as mode is.
+		var importConfig, importGravity, importDHCP, takeSnapshot bool
+		for _, flag := range []struct {
+			name string
+			dst  *bool
+		}{{"config", &importConfig}, {"gravity", &importGravity}, {"dhcp_leases", &importDHCP}, {"snapshot", &takeSnapshot}} {
+			if raw, given := req.GetArguments()[flag.name]; given && raw == nil {
+				return mcp.NewToolResultError(withAdvice(flag.name+" must be true or false (got null)",
+					"Nothing was imported. Give true or false, or leave it out for true.")), nil
+			}
+			v, err := boolArg(req, flag.name, true)
+			if err != nil {
+				return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was imported.")), nil
+			}
+			*flag.dst = v
+		}
+
 		filePath, err := req.RequireString("file_path")
 		if err != nil {
 			return mcp.NewToolResultError("Parameter 'file_path' is required"), nil
@@ -234,10 +254,6 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return mcp.NewToolResultError("Invalid file_path: " + err.Error()), nil
 		}
 		defer func() { _ = archiveFile.Close() }()
-
-		importConfig := req.GetBool("config", true)
-		importGravity := req.GetBool("gravity", true)
-		importDHCP := req.GetBool("dhcp_leases", true)
 
 		importOptions := map[string]any{
 			"config":      importConfig,
@@ -254,13 +270,13 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 
 		if mode == "plan" {
-			return importPlan(archiveFile, archiveInfo, gravityArchivePath(ctx, c), importConfig, importGravity, importDHCP), nil
+			return importPlan(archiveFile, archiveInfo, readGravityPath(ctx, c), importConfig, importGravity, importDHCP), nil
 		}
 
 		// An import replaces whole parts of the configuration and cannot be
 		// undone through the API, so the current state is kept first.
 		var snapshot string
-		if req.GetBool("snapshot", true) {
+		if takeSnapshot {
 			path, serr := exportSnapshot(ctx, c, filePath)
 			if serr != nil {
 				return mcp.NewToolResultError(withAdvice(toolErrorText("back up the current configuration before importing, so nothing was imported", serr),
@@ -313,18 +329,59 @@ func teleporterImportHandler(r *pihole.Registry) server.ToolHandlerFunc {
 	}
 }
 
-// gravityArchivePath is the archive entry FTL reads the gravity database
-// from: its files.gravity setting without the leading slash
-// (src/zip/teleporter.c), so a Pi-hole with the database elsewhere looks for
-// a different entry. "" when the setting cannot be read.
-func gravityArchivePath(ctx context.Context, c *pihole.Client) string {
-	var resp pihole.ConfigResponse
-	if err := c.Get(ctx, "/config/files/gravity", &resp); err != nil {
-		return ""
+// gravityPath is this Pi-hole's files.gravity setting as an import plan
+// needs it.
+type gravityPath struct {
+	// entry is the archive entry FTL reads the gravity database from: the
+	// setting without the leading slash (src/zip/teleporter.c), so a
+	// Pi-hole with the database elsewhere looks for a different entry. ""
+	// when the setting cannot be read.
+	entry string
+	// kept is true when an environment variable forces the setting and this
+	// FTL keeps such a value through an import, so the archive's own
+	// files.gravity does not move the entry.
+	kept bool
+	// unsure is true when the setting is forced but the FTL release could
+	// not be read, so kept is the likelier case rather than a known one.
+	unsure bool
+}
+
+// envKeptThroughImportFrom is the first FTL release whose import keeps a
+// setting forced by an environment variable (src/config/toml_reader.c);
+// v6.7 took the archive's value.
+var envKeptThroughImportFrom = pihole.FTLVersion{Major: 6, Minor: 8}
+
+// readGravityPath reads files.gravity, and whether an import keeps it.
+func readGravityPath(ctx context.Context, c *pihole.Client) gravityPath {
+	var resp struct {
+		Config struct {
+			Files struct {
+				Gravity struct {
+					Value string `json:"value"`
+					Flags struct {
+						EnvVar bool `json:"env_var"`
+					} `json:"flags"`
+				} `json:"gravity"`
+			} `json:"files"`
+		} `json:"config"`
 	}
-	files, _ := resp.Config["files"].(map[string]any)
-	path, _ := files["gravity"].(string)
-	return strings.TrimPrefix(path, "/")
+	if err := c.Get(ctx, "/config/files/gravity?detailed=true", &resp); err != nil {
+		return gravityPath{}
+	}
+	g := resp.Config.Files.Gravity
+	p := gravityPath{entry: strings.TrimPrefix(g.Value, "/")}
+	if g.Flags.EnvVar {
+		// A release that cannot be read is taken to be a current one, and
+		// the plan says it could not tell.
+		var ver pihole.VersionInfo
+		p.kept, p.unsure = true, true
+		if c.Get(ctx, "/info/version", &ver) == nil {
+			if v, ok := pihole.ParseFTLVersion(ver.Version.FTL.Local.Version); ok {
+				p.kept, p.unsure = !v.Before(envKeptThroughImportFrom), false
+			}
+		}
+	}
+	return p
 }
 
 // maxPlanTOML bounds how much of an archive's pihole.toml the plan reads.
@@ -398,20 +455,22 @@ func tomlString(value string) (string, bool) {
 	return "", false
 }
 
-// importPlan lists what an archive holds and what an import with the given
-// options would replace, reading the archive locally and changing nothing.
-// gravityEntry is the entry FTL takes the gravity database from on this
-// Pi-hole; "" means it could not be read and the default is assumed.
-func importPlan(archive *os.File, info os.FileInfo, gravityEntry string, config, gravity, dhcp bool) *mcp.CallToolResult {
-	zr, err := zip.NewReader(archive, info.Size())
-	if err != nil {
-		return mcp.NewToolResultError(fmt.Sprintf("%s is not a readable zip archive: %v", archive.Name(), err))
-	}
+// planOutcome is what an import does with each entry of an archive, under
+// one reading of which entry holds the gravity database.
+type planOutcome struct {
+	rows     []string // per archive entry, in order: what the import does with it
+	replaces int      // how many entries it replaces something with
+	entry    string   // the gravity entry once etc/pihole/pihole.toml is imported
+	moved    string   // the archive's files.gravity, when it moved the entry
+	unread   bool     // the archive sets files.gravity in a form the plan cannot read
+	ignored  bool     // the archive sets a files.gravity the environment overrides
+}
 
-	assumed := gravityEntry == ""
-	if assumed {
-		gravityEntry = "etc/pihole/gravity.db"
-	}
+// planEntries works out what an import does with each entry of zr, starting
+// from gravityEntry. envKept says whether an imported pihole.toml leaves
+// files.gravity alone, as from FTL v6.8 when an environment variable forces
+// it, or replaces it, as FTL does otherwise.
+func planEntries(zr *zip.Reader, gravityEntry string, envKept, config, gravity, dhcp bool) planOutcome {
 	// The entries FTL imports, and the option that controls each
 	// (src/zip/teleporter.c, v6.7 and v6.8).
 	parts := map[string]struct {
@@ -423,54 +482,109 @@ func importPlan(archive *os.File, info os.FileInfo, gravityEntry string, config,
 		gravityEntry:             {gravity, "gravity", "lists, rules, groups and clients"},
 		"etc/pihole/dhcp.leases": {dhcp, "dhcp_leases", "DHCP leases"},
 	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "**Import plan for %s.** Nothing has been changed.\n", info.Name())
-	replaces := 0
-	moved := ""
-	unread := false
+	var o planOutcome
 	for _, f := range zr.File {
 		part, known := parts[f.Name]
 		switch {
 		case !known:
-			fmt.Fprintf(&b, "- %s: not imported\n", f.Name)
+			o.rows = append(o.rows, "not imported")
 		case part.enabled:
-			fmt.Fprintf(&b, "- %s: replaces the %s (%s)\n", f.Name, part.what, format.Bytes(float64(f.UncompressedSize64)))
-			replaces++
+			o.rows = append(o.rows, fmt.Sprintf("replaces the %s (%s)", part.what, format.Bytes(float64(f.UncompressedSize64))))
+			o.replaces++
 		default:
-			fmt.Fprintf(&b, "- %s: skipped, since %s=false\n", f.Name, part.option)
+			o.rows = append(o.rows, fmt.Sprintf("skipped, since %s=false", part.option))
 		}
 		// FTL works out the gravity entry afresh for each entry, from the
 		// configuration in force, and an imported pihole.toml replaces that
 		// configuration part-way through. Entries after it are matched
-		// against the archive's own files.gravity (src/zip/teleporter.c).
-		if f.Name == "etc/pihole/pihole.toml" && config {
-			path, set, unreadable := archiveGravityPath(f)
-			unread = unread || unreadable
-			if set {
-				entry := strings.TrimPrefix(path, "/")
-				if _, taken := parts[entry]; !taken {
-					gp := parts[gravityEntry]
-					delete(parts, gravityEntry)
-					parts[entry] = gp
-					gravityEntry, moved = entry, path
-				}
-			}
+		// against the archive's own files.gravity (src/zip/teleporter.c),
+		// unless the environment forces the setting and FTL keeps it.
+		if f.Name != "etc/pihole/pihole.toml" || !config {
+			continue
+		}
+		path, set, unreadable := archiveGravityPath(f)
+		entry := strings.TrimPrefix(path, "/")
+		if envKept {
+			o.ignored = o.ignored || unreadable || (set && entry != gravityEntry)
+			continue
+		}
+		o.unread = o.unread || unreadable
+		if _, taken := parts[entry]; set && !taken {
+			gp := parts[gravityEntry]
+			delete(parts, gravityEntry)
+			parts[entry] = gp
+			gravityEntry, o.moved = entry, path
 		}
 	}
-	if unread {
+	o.entry = gravityEntry
+	return o
+}
+
+// importPlan lists what an archive holds and what an import with the given
+// options would replace, reading the archive locally and changing nothing.
+// current is this Pi-hole's files.gravity; an empty entry means it could not
+// be read and the default is assumed. When the setting is forced and the FTL
+// release could not be read, an entry whose fate depends on the release says
+// what each release does with it.
+func importPlan(archive *os.File, info os.FileInfo, current gravityPath, config, gravity, dhcp bool) *mcp.CallToolResult {
+	zr, err := zip.NewReader(archive, info.Size())
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("%s is not a readable zip archive: %v", archive.Name(), err))
+	}
+
+	gravityEntry := current.entry
+	assumed := gravityEntry == ""
+	if assumed {
+		gravityEntry = "etc/pihole/gravity.db"
+	}
+	plan := planEntries(zr, gravityEntry, current.kept, config, gravity, dhcp)
+	older := plan
+	if current.unsure {
+		older = planEntries(zr, gravityEntry, false, config, gravity, dhcp)
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Import plan for %s.** Nothing has been changed.\n", info.Name())
+	differs := false
+	for i, f := range zr.File {
+		// Rows differ in what they replace, or only in why an entry is
+		// left alone, which is not worth splitting a row over.
+		row := plan.rows[i]
+		if older.rows[i] != row && (strings.HasPrefix(row, "replaces ") || strings.HasPrefix(older.rows[i], "replaces ")) {
+			row = fmt.Sprintf("%s on FTL v6.8 and later; %s on FTL v6.7 and earlier", row, older.rows[i])
+			differs = true
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", f.Name, row)
+	}
+	if older.unread && !current.unsure {
 		b.WriteString("\nThe archive's configuration sets files.gravity in a form this plan cannot read, so the gravity entry " +
 			"Pi-hole imports after etc/pihole/pihole.toml may not be the one shown.\n")
+	}
+	switch {
+	case current.unsure && (differs || plan.ignored):
+		then := "so an entry that depends on it says what each does."
+		switch {
+		case older.unread:
+			then = "and this plan cannot read the archive's setting, so on FTL v6.7 and earlier the entry imported after " +
+				"etc/pihole/pihole.toml may not be the one shown."
+		case !differs:
+			then = "which makes no difference to what these options import."
+		}
+		b.WriteString("\nThis Pi-hole's files.gravity is set by an environment variable (FTLCONF_files_gravity), and its FTL release " +
+			"could not be read. FTL v6.8 and later keep such a setting through an import; FTL v6.7 and earlier take the archive's, " +
+			then + "\n")
+	case plan.ignored:
+		fmt.Fprintf(&b, "\nThis Pi-hole's files.gravity is set by an environment variable (FTLCONF_files_gravity), which an import keeps, "+
+			"so the archive's own setting is ignored and entries after etc/pihole/pihole.toml are still matched against %s.\n", format.CodeSpan(plan.entry))
+	case plan.moved != "":
+		fmt.Fprintf(&b, "\nThe archive's configuration keeps the gravity database at %s, so entries after etc/pihole/pihole.toml are matched against %s.\n", format.CodeSpan(plan.moved), format.CodeSpan(plan.entry))
 	}
 	if assumed {
 		b.WriteString("\nPi-hole's gravity database location (files.gravity) could not be read, so this assumes the default, etc/pihole/gravity.db.\n")
 	}
-	if moved != "" {
-		fmt.Fprintf(&b, "\nThe archive's configuration keeps the gravity database at %s, so entries after etc/pihole/pihole.toml are matched against %s.\n", format.CodeSpan(moved), format.CodeSpan(gravityEntry))
-	}
 	// FTL restarts after every import, whatever it replaced
 	// (src/api/teleporter.c).
-	if replaces == 0 {
+	if max(plan.replaces, older.replaces) == 0 {
 		b.WriteString("\nWith these options the import would replace nothing, but Pi-hole still restarts FTL after any import.")
 		return mcp.NewToolResultText(b.String())
 	}

@@ -84,13 +84,13 @@ jobs:
       # against direct use. Same pattern as gitleaks below.
       - name: Scan dependencies against the OSV database
         env:
-          OSV_SCANNER_VERSION: "2.7.1"
-          # sha256 of osv-scanner_linux_amd64 from the v2.7.1 release.
+          OSV_SCANNER_VERSION: "2.8.0"
+          # sha256 of osv-scanner_linux_amd64 from the v2.8.0 release.
           # The scanner must be built with a Go at least as new as go.mod's
           # toolchain: v2.5.1 (Go 1.26) could not type-check the go1.27
           # standard library, lost call analysis, and listed every advisory
-          # as if it were reachable. v2.7.1 is built with Go 1.27.
-          OSV_SCANNER_SHA256: "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+          # as if it were reachable. v2.8.0 is built with Go 1.27.
+          OSV_SCANNER_SHA256: "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494"
         run: |
           curl -fsSL -o osv-scanner \
             "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"

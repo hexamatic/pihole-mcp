@@ -194,6 +194,11 @@ func listsUpdateHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return mcp.NewToolResultError(fmt.Sprintf("Invalid address: %v", err)), nil
 		}
 
+		update, err := readEntryUpdate(req)
+		if err != nil {
+			return mcp.NewToolResultError("Invalid " + err.Error()), nil
+		}
+
 		path := "/lists/" + pihole.EscapePathSegment(address) + "?type=" + url.QueryEscape(t)
 
 		// The PUT replaces comment and enabled together, so whichever the
@@ -208,10 +213,7 @@ func listsUpdateHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		}
 		current := entryFields{comment: existing.Lists[0].Comment, enabled: existing.Lists[0].Enabled}
 
-		body, err := crudUpdateBody(req, current)
-		if err != nil {
-			return mcp.NewToolResultError("Invalid " + err.Error()), nil
-		}
+		body := update.body(current)
 		if res := applyGroups(ctx, c, req, body); res != nil {
 			return res, nil
 		}

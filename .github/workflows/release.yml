@@ -44,7 +44,7 @@ jobs:
       # with the args in .goreleaser.yaml and with the pin in the rehearsal.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: "v3.1.2"
+          cosign-release: "v3.1.7"
 
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
@@ -82,7 +82,7 @@ jobs:
         if: always()
         run: |
           shopt -s nullglob
-          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm)
+          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*.mcpb)
           if [ "${#archives[@]}" -eq 0 ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning::dist/ holds no archives — skipping attestation"
@@ -103,6 +103,7 @@ jobs:
             dist/*.zip
             dist/*.deb
             dist/*.rpm
+            dist/*.mcpb
 
       # The archive attestation above lives in GitHub's attestation store and
       # is found by digest, so it needs no release asset. This copy exists for
@@ -141,18 +142,35 @@ jobs:
       # snapshot build loads one image per platform instead of pushing a
       # manifest and therefore yields more than two digests — the rehearsal
       # reports that number rather than asserting it.
+      #
+      # goreleaser writes the image entries into artifacts.json only once
+      # every publisher has finished, and Homebrew and Scoop run last, so a
+      # failed tap or bucket push left none and the images went unattested.
+      # dist/digests.txt is written straight after the images are pushed,
+      # before the release and those publishers, as "<hex>  <image:tag>"
+      # lines without the sha256: prefix (goreleaser v2.20.6,
+      # internal/pipe/dockerdigest), so it stands in when artifacts.json
+      # lists no images.
       - name: Collect published image digests
         id: images
         if: always()
         run: |
-          if [ ! -f dist/artifacts.json ]; then
-            echo "::warning::no dist/artifacts.json — skipping image attestation"
+          digests=""
+          if [ -f dist/artifacts.json ]; then
+            digests=$(jq -r '
+              .[] | select(.type == "Docker Image")
+                  | .extra.Digest // empty
+            ' dist/artifacts.json | sort -u)
+          fi
+          if [ -z "$digests" ] && [ -f dist/digests.txt ]; then
+            echo "::warning::dist/artifacts.json lists no images; taking their digests from dist/digests.txt"
+            digests=$( { grep -E '^[0-9a-f]{64}  ghcr\.io/hexamatic/pihole-mcp:' dist/digests.txt || true; } \
+              | cut -d' ' -f1 | sed 's/^/sha256:/' | sort -u)
+          fi
+          if [ -z "$digests" ] && [ ! -f dist/artifacts.json ] && [ ! -f dist/digests.txt ]; then
+            echo "::warning::no dist/artifacts.json or dist/digests.txt — skipping image attestation"
             exit 0
           fi
-          digests=$(jq -r '
-            .[] | select(.type == "Docker Image")
-                | .extra.Digest // empty
-          ' dist/artifacts.json | sort -u)
           count=$(printf '%s' "$digests" | grep -c . || true)
           echo "found $count distinct image digest(s):"
           printf '%s\n' "$digests"

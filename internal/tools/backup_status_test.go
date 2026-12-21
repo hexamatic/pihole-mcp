@@ -463,7 +463,7 @@ func TestTeleporterImport_PlanListsWhatWouldBeReplaced(t *testing.T) {
 	_ = out.Close()
 
 	rec := piholeHandler(map[string]any{
-		"/config/files/gravity": map[string]any{"config": map[string]any{"files": map[string]any{"gravity": "/etc/pihole/gravity.db"}}},
+		"/config/files/gravity": gravitySetting("/etc/pihole/gravity.db", false),
 	})
 	text := callTool(t, teleporterImportHandler, newTestClient(t, rec), map[string]any{
 		"file_path": path, "mode": "plan", "dhcp_leases": false,
@@ -512,7 +512,7 @@ func TestTeleporterImport_PlanFollowsThePiholesGravityPath(t *testing.T) {
 	// different entry from the default one.
 	path := writeArchive(t, t.TempDir(), "backup-*.zip", "data/gravity.db", "etc/pihole/gravity.db")
 	rec := piholeHandler(map[string]any{
-		"/config/files/gravity": map[string]any{"config": map[string]any{"files": map[string]any{"gravity": "/data/gravity.db"}}},
+		"/config/files/gravity": gravitySetting("/data/gravity.db", false),
 	})
 	text := callTool(t, teleporterImportHandler, newTestClient(t, rec), map[string]any{
 		"file_path": path, "mode": "plan", "config": false, "dhcp_leases": false,
@@ -555,7 +555,7 @@ func TestTeleporterImport_PlanFollowsTheArchivesGravityPath(t *testing.T) {
 		[2]string{"data/gravity.db", "data"},
 	)
 	rec := piholeHandler(map[string]any{
-		"/config/files/gravity": map[string]any{"config": map[string]any{"files": map[string]any{"gravity": "/etc/pihole/gravity.db"}}},
+		"/config/files/gravity": gravitySetting("/etc/pihole/gravity.db", false),
 	})
 
 	text := callTool(t, teleporterImportHandler, newTestClient(t, rec), map[string]any{"file_path": path, "mode": "plan"})
@@ -574,6 +574,124 @@ func TestTeleporterImport_PlanFollowsTheArchivesGravityPath(t *testing.T) {
 	if !strings.Contains(text, "etc/pihole/gravity.db: replaces the lists") || !strings.Contains(text, "data/gravity.db: not imported") ||
 		strings.Contains(text, "keeps the gravity database") {
 		t.Errorf("with config=false the plan should follow the Pi-hole's own files.gravity, got:\n%s", text)
+	}
+}
+
+// gravitySetting is FTL's reply to GET /config/files/gravity?detailed=true:
+// the value, with envVar set when an environment variable forces it.
+func gravitySetting(path string, envVar bool) map[string]any {
+	return map[string]any{"config": map[string]any{"files": map[string]any{"gravity": map[string]any{
+		"value": path,
+		"flags": map[string]any{"restart_dnsmasq": true, "session_reset": false, "env_var": envVar},
+	}}}}
+}
+
+func TestTeleporterImport_PlanKeepsAGravityPathForcedByTheEnvironment(t *testing.T) {
+	// From FTL v6.8, an import keeps a setting forced by an environment
+	// variable (src/config/toml_reader.c), so FTLCONF_files_gravity still
+	// decides which entry is imported after the archive's pihole.toml. FTL
+	// v6.7 took the archive's value, as for any other setting.
+	toml := "[files]\n  gravity = \"/data/gravity.db\"\n"
+	path := writeArchiveEntries(t,
+		[2]string{"etc/pihole/pihole.toml", toml},
+		[2]string{"etc/pihole/gravity.db", "data"},
+		[2]string{"data/gravity.db", "data"},
+	)
+	version := func(v string) map[string]any {
+		return map[string]any{"version": map[string]any{"ftl": map[string]any{"local": map[string]any{"version": v}}}}
+	}
+	for _, tt := range []struct {
+		ftl                 string
+		imported, notImport string
+		saysTheEnvironment  bool
+	}{
+		{"v6.9.1", "etc/pihole/gravity.db", "data/gravity.db", true},
+		{"v6.8", "etc/pihole/gravity.db", "data/gravity.db", true},
+		{"v6.7", "data/gravity.db", "etc/pihole/gravity.db", false},
+	} {
+		t.Run(tt.ftl, func(t *testing.T) {
+			rec := piholeHandler(map[string]any{
+				"/config/files/gravity": gravitySetting("/etc/pihole/gravity.db", true),
+				"/info/version":         version(tt.ftl),
+			})
+			text := callTool(t, teleporterImportHandler, newTestClient(t, rec), map[string]any{"file_path": path, "mode": "plan"})
+			if !strings.Contains(text, tt.imported+": replaces the lists") || !strings.Contains(text, tt.notImport+": not imported") {
+				t.Errorf("expected %s to be imported and %s not, got:\n%s", tt.imported, tt.notImport, text)
+			}
+			if got := strings.Contains(text, "FTLCONF_files_gravity"); got != tt.saysTheEnvironment {
+				t.Errorf("the plan should name the environment variable: %v, got:\n%s", tt.saysTheEnvironment, text)
+			}
+		})
+	}
+}
+
+func TestTeleporterImport_PlanSaysWhenItCannotTellWhetherTheEnvironmentWins(t *testing.T) {
+	// Whether an import keeps a forced files.gravity depends on the FTL
+	// release, so when the release cannot be read each entry whose fate
+	// depends on it says what each release does, and nothing else does.
+	toml := "[files]\n  gravity = \"/data/gravity.db\"\n"
+	both := writeArchiveEntries(t,
+		[2]string{"etc/pihole/pihole.toml", toml},
+		[2]string{"etc/pihole/gravity.db", "data"},
+		[2]string{"data/gravity.db", "data"},
+	)
+	unreadable := writeArchiveEntries(t,
+		[2]string{"etc/pihole/pihole.toml", "[files]\n  gravity = \"\"\"\n/data/gravity.db\"\"\"\n"},
+		[2]string{"etc/pihole/gravity.db", "data"},
+		[2]string{"data/gravity.db", "data"},
+	)
+	onlyEtc := writeArchiveEntries(t,
+		[2]string{"etc/pihole/pihole.toml", toml},
+		[2]string{"etc/pihole/gravity.db", "data"},
+	)
+	const (
+		replaces = "replaces the lists, rules, groups and clients (4 B)"
+		newer    = " on FTL v6.8 and later; "
+		older    = " on FTL v6.7 and earlier"
+	)
+	for _, tt := range []struct {
+		name    string
+		path    string
+		args    map[string]any
+		want    []string
+		notWant []string
+	}{
+		{"both entries", both, nil, []string{
+			"- etc/pihole/gravity.db: " + replaces + newer + "not imported" + older,
+			"- data/gravity.db: not imported" + newer + replaces + older,
+			"- etc/pihole/pihole.toml: replaces the Pi-hole configuration",
+			"could not be read",
+		}, nil},
+		{"gravity=false", both, map[string]any{"gravity": false}, []string{
+			"- etc/pihole/gravity.db: skipped, since gravity=false\n",
+			"- data/gravity.db: not imported\n",
+			"makes no difference to what these options import",
+		}, []string{"replaces the lists", "would import", "FTL v6.7 and earlier\n"}},
+		{"the archive's setting unreadable", unreadable, nil, []string{
+			"cannot read the archive's setting",
+		}, []string{"makes no difference"}},
+		{"the archive's entry absent", onlyEtc, nil, []string{
+			"- etc/pihole/gravity.db: " + replaces + newer + "not imported" + older,
+		}, []string{"data/gravity.db:"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := piholeHandler(map[string]any{"/config/files/gravity": gravitySetting("/etc/pihole/gravity.db", true)})
+			args := map[string]any{"file_path": tt.path, "mode": "plan"}
+			for k, v := range tt.args {
+				args[k] = v
+			}
+			text := callTool(t, teleporterImportHandler, newTestClient(t, rec), args)
+			for _, want := range tt.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("expected %q in the plan, got:\n%s", want, text)
+				}
+			}
+			for _, bad := range tt.notWant {
+				if strings.Contains(text, bad) {
+					t.Errorf("did not expect %q in the plan, got:\n%s", bad, text)
+				}
+			}
+		})
 	}
 }
 
@@ -615,7 +733,7 @@ func TestTeleporterImport_PlanSaysWhenItCannotReadTheArchivesGravityPath(t *test
 		[2]string{"etc/pihole/gravity.db", "data"},
 	)
 	rec := piholeHandler(map[string]any{
-		"/config/files/gravity": map[string]any{"config": map[string]any{"files": map[string]any{"gravity": "/etc/pihole/gravity.db"}}},
+		"/config/files/gravity": gravitySetting("/etc/pihole/gravity.db", false),
 	})
 	text := callTool(t, teleporterImportHandler, newTestClient(t, rec), map[string]any{"file_path": path, "mode": "plan"})
 	if !strings.Contains(text, "in a form this plan cannot read") {

@@ -17,8 +17,8 @@ pre-commit:
       run: mise exec -- gitleaks git --pre-commit --staged --redact --no-banner
 
 # Reject commit messages that do not follow Conventional Commits. CI re-runs
-# the same check via wagoid/commitlint-github-action on every PR (see
-# .github/workflows/commitlint.yml) — this hook is the primary enforcement
+# the same check with commitlint on every PR (see
+# .github/workflows/commitlint.yml). This hook is the primary enforcement
 # for direct pushes to main, where the PR-only CI workflow does not fire.
 # Allowed types: feat, fix, docs, test, ci, chore, refactor, perf, build,
 # style, revert. Scope is optional, `!` marks breaking changes.

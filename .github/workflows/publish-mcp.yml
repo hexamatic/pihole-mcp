@@ -35,10 +35,18 @@ permissions: {}
 jobs:
   publish:
     name: Publish to MCP Registry
-    # On the automatic path, only publish for a successful, tag-triggered release.
+    # On the automatic path, only publish for a successful, tag-triggered run of
+    # this repository's release.yml. workflow_run matches the upstream workflow
+    # by name alone, so a pull request from a fork that adds a workflow called
+    # Release, on a branch named like a version, would otherwise start this
+    # with the version taken from its branch name. The event, repository and
+    # file path rule that out.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.path == '.github/workflows/release.yml' &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -89,11 +97,11 @@ jobs:
       # that repository fails the check rather than passing it.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: "v3.1.2"
+          cosign-release: "v3.1.7"
 
       - name: Install mcp-publisher
         env:
-          MCP_PUBLISHER_VERSION: "1.8.7"
+          MCP_PUBLISHER_VERSION: "1.8.41"
         run: |
           base="https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}"
           curl -fsSL -o mcp-publisher.tar.gz "${base}/mcp-publisher_linux_amd64.tar.gz"
@@ -126,6 +134,73 @@ jobs:
           ' server.json > server.tmp.json
           mv server.tmp.json server.json
           cat server.json
+
+      # The Claude Desktop bundles (.mcpb) are listed as further packages. They
+      # are added here rather than committed in server.json because an mcpb
+      # package names one release's download URL and must carry that file's
+      # SHA-256, neither of which exists until the release does; a committed
+      # entry would point at a missing asset and fail `validate` on every PR.
+      #
+      # The hashes come from the release's SHA256SUMS, and only after its
+      # cosign bundle verifies against the release workflow at this exact tag,
+      # the same check SECURITY.md gives users. The registry stores fileSha256
+      # without checking it and clients trust it, so it must not come from an
+      # unverified download.
+      #
+      # A release without bundles (every one before they were introduced) adds
+      # none, which keeps re-publishing an older version by dispatch working.
+      #
+      # Each bundle reuses the OCI package's variable descriptions except TZ,
+      # whose description is about the container: a native binary uses the
+      # system timezone.
+      - name: Add Claude Desktop bundles to server.json
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          base="https://github.com/hexamatic/pihole-mcp/releases/download/v${VERSION}"
+          sums="pihole-mcp_${VERSION}_SHA256SUMS"
+          curl -fsSL -o "$sums" "${base}/${sums}"
+          curl -fsSL -o "${sums}.sigstore.json" "${base}/${sums}.sigstore.json"
+          cosign verify-blob \
+            --bundle "${sums}.sigstore.json" \
+            --certificate-identity="https://github.com/hexamatic/pihole-mcp/.github/workflows/release.yml@refs/tags/v${VERSION}" \
+            --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+            "$sums"
+
+          bundles=$(grep -E '^[0-9a-f]{64}  pihole-mcp_[^ ]+\.mcpb$' "$sums" || true)
+          if [ -z "$bundles" ]; then
+            echo "No .mcpb bundles in v${VERSION}; publishing the OCI package only"
+            exit 0
+          fi
+
+          # A release asset can be replaced after the tag while SHA256SUMS and
+          # its signature still verify, so the signed hash alone does not prove
+          # what the URL serves. Download each bundle from the exact URL being
+          # published and refuse to list it unless the bytes match.
+          printf '%s\n' "$bundles" > bundles.txt
+          : > mcpb-packages.jsonl
+          while read -r sha file; do
+            url="${base}/${file}"
+            curl -fsSL -o bundle.mcpb "$url"
+            got=$(sha256sum bundle.mcpb | cut -d' ' -f1)
+            if [ "$got" != "$sha" ]; then
+              echo "::error::${file} at ${url} has SHA-256 ${got}, but the signed SHA256SUMS says ${sha}"
+              exit 1
+            fi
+            rm -f bundle.mcpb
+            jq -n --arg sha "$sha" --arg url "$url" --arg v "$VERSION" \
+              '{registryType: "mcpb", identifier: $url, version: $v, fileSha256: $sha, transport: {type: "stdio"}}' \
+              >> mcpb-packages.jsonl
+          done < bundles.txt
+          jq -s '.' mcpb-packages.jsonl > mcpb-packages.json
+
+          jq --slurpfile extra mcpb-packages.json '
+            (.packages[0].environmentVariables | map(select(.name != "TZ"))) as $env
+            | .packages += ($extra[0] | map(. + {environmentVariables: $env}))
+          ' server.json > server.tmp.json
+          mv server.tmp.json server.json
+          rm -f "$sums" "${sums}.sigstore.json" bundles.txt mcpb-packages.json mcpb-packages.jsonl
+          jq '.packages[] | {registryType, identifier, fileSha256}' server.json
 
       # `validate` checks the manifest against the live registry without
       # publishing or authenticating, and catches the server-side rules the

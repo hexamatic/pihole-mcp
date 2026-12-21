@@ -57,11 +57,23 @@ type Advisory struct {
 }
 
 // ftlAdvisories are the security advisories published for pi-hole/FTL, as
-// listed by GitHub's advisory API on 13 December 2026, newest fix first. A
+// listed by GitHub's advisory API on 21 December 2026, newest fix first. A
 // Pi-hole running a release before an advisory's FixedIn is affected by it.
 // The list is extended when FTL publishes more; a release that fixes them
 // all simply matches none.
 var ftlAdvisories = []Advisory{
+	{"GHSA-26pj-8pxh-x5rj", "medium", FTLVersion{6, 9, 1}, "unauthenticated DoS: a ;reply=CNAME regex answer reads a stale pointer into the shared string pool and crashes pihole-FTL"},
+	{"GHSA-6c3v-crx4-3m84", "high", FTLVersion{6, 9, 1}, "Session IDs in debug logs let app sessions take over admin sessions"},
+	{"GHSA-6pg7-pmq5-4h96", "high", FTLVersion{6, 9, 1}, "`pihole-FTL --config` run as root follows a `pihole`-planted symlink at `/etc/pihole/dnsmasq.conf.temp` or `/etc/pihole/custom.list.tmp` and writes into any root-owned file"},
+	{"GHSA-6xgq-xmm6-w3c4", "medium", FTLVersion{6, 9, 1}, "unauthenticated DNS client exhausts shared memory via deep CNAME inspection"},
+	{"GHSA-98xj-5r5x-f23f", "medium", FTLVersion{6, 9, 1}, "heap buffer overflow in resize_packet when rewriting CNAME-blocked DNS replies"},
+	{"GHSA-g8j4-29cw-fhvc", "low", FTLVersion{6, 9, 1}, "a login racing a password change still gets a session for the old password"},
+	{"GHSA-gf3w-7wxc-j4qx", "low", FTLVersion{6, 9, 1}, "Custom DNS list is created world-writable (0666) on SysV-init installs, letting an unprivileged local user plant forged DNS records that go live network-wide on the next reload"},
+	{"GHSA-mr56-6wh4-727j", "low", FTLVersion{6, 9, 1}, "password hashes in FTL.log with debug.api, readable by read-only app sessions"},
+	{"GHSA-p3p4-4hfw-mmww", "low", FTLVersion{6, 9, 1}, "no lockout for TOTP codes, a known password plus a few days of guessing defeats 2FA"},
+	{"GHSA-rq38-vgp4-7mff", "medium", FTLVersion{6, 9, 1}, "`/proc/self/root` log path bypasses the webroot check and executes a planted Lua page"},
+	{"GHSA-vq9w-xj6w-rh9q", "low", FTLVersion{6, 9, 1}, "Teleporter imports ignore misc.readOnly, a v5 archive replaces the read-only configuration"},
+	{"GHSA-x9cg-8x46-m9cp", "high", FTLVersion{6, 9, 1}, "unauthenticated crash via deeply nested JSON (DNS+DHCP+web all die)"},
 	{"GHSA-87wp-wm3p-8cxm", "low", FTLVersion{6, 9, 0}, "webserver.acl IPv4 entries never match IPv4 clients on a dual-stack webserver.port listener"},
 	{"GHSA-9hh4-j8jf-6c96", "low", FTLVersion{6, 9, 0}, "Teleporter v5 import frees a live config array in place while API readers copy it (use-after-free)"},
 	{"GHSA-9mh9-95wj-4w4q", "low", FTLVersion{6, 9, 0}, "authenticated crash: the dnsmasq cache is walked from a web worker while a hosts reload frees the old hash table"},

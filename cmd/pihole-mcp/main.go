@@ -203,6 +203,7 @@ func run(transport, address string) error {
 	}
 	format.SetLocation(loc)
 	tools.SetBackupDir(cfg.BackupDir)
+	warnIfTLSUnverified(cfg.TLSSkipVerify)
 
 	registry := newRegistry(cfg)
 	defer registry.Close()
@@ -229,16 +230,34 @@ func run(transport, address string) error {
 		return server.ServeStdio(srv)
 
 	case "http":
-		h := server.NewStreamableHTTPServer(srv)
+		h := newStreamableHTTPHandler(srv)
 		return serveHTTP(cfg, address, h, h.CloseSessions)
 
 	case "sse":
-		h := server.NewSSEServer(srv)
+		h := newSSEHandler(srv)
 		return serveHTTP(cfg, address, h, func(context.Context) { h.CloseSessions() })
 
 	default:
 		return fmt.Errorf("unknown transport: %s (expected stdio, http, or sse)", transport)
 	}
+}
+
+// newStreamableHTTPHandler builds the `http` transport's handler, and
+// newSSEHandler the `sse` one.
+//
+// Both switch off mcp-go's own Host check, because serveHTTPContext puts the
+// PIHOLE_ALLOWED_ORIGINS check in front of them, on every connection, and that
+// is the one the documentation describes. mcp-go's refused any Host that was
+// not loopback on a loopback connection, which is how a reverse proxy on the
+// same machine connects, so the proxy got 403 for a host the allowlist named,
+// and even with enforcement switched off with '*'. Only serve these handlers
+// through serveHTTPContext.
+func newStreamableHTTPHandler(srv *server.MCPServer) *server.StreamableHTTPServer {
+	return server.NewStreamableHTTPServer(srv, server.WithDisableLocalhostProtection(true))
+}
+
+func newSSEHandler(srv *server.MCPServer) *server.SSEServer {
+	return server.NewSSEServer(srv, server.WithSSEDisableLocalhostProtection(true))
 }
 
 // serveHTTP wraps an MCP HTTP/SSE handler with the configured middleware
@@ -371,6 +390,18 @@ func warnIfUnauthenticated(address string, authEnabled bool) {
 		"Anyone who can reach this port can control your Pi-hole. Set PIHOLE_HTTP_AUTH_TOKEN "+
 		"(or PIHOLE_HTTP_AUTH_TOKEN_FILE), or bind localhost, or put a reverse proxy that authenticates in front. "+
 		"Origin and Host validation does not authenticate anything: both headers are set by the caller.", address)
+}
+
+// warnIfTLSUnverified logs what PIHOLE_TLS_SKIP_VERIFY gives up, every time
+// the server starts with it on. The Claude Desktop extension offers it as a
+// checkbox, and the password crosses the connection it weakens.
+func warnIfTLSUnverified(skip bool) {
+	if !skip {
+		return
+	}
+	log.Printf("warning: PIHOLE_TLS_SKIP_VERIFY is on, so any certificate a Pi-hole presents is accepted. " +
+		"Anyone on the network path could pose as the Pi-hole and read its password. " +
+		"Use it only on a network you control, and prefer a trusted certificate on the Pi-hole.")
 }
 
 // lookupIP resolves a hostname. A variable so tests can exercise the resolved

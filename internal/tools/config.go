@@ -234,6 +234,10 @@ func configSetHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		restart, err := boolArg(req, "restart", true)
+		if err != nil {
+			return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was changed.")), nil
+		}
 		configStr, err := req.RequireString("config")
 		if err != nil {
 			return mcp.NewToolResultError("Parameter 'config' is required (JSON object)"), nil
@@ -280,7 +284,6 @@ func configSetHandler(r *pihole.Registry) server.ToolHandlerFunc {
 			return refuseCredentialWrite(key), nil
 		}
 
-		restart := req.GetBool("restart", true)
 		path := "/config"
 		if !restart {
 			path += "?restart=false"
@@ -663,6 +666,10 @@ func configAddValueHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		restart, err := boolArg(req, "restart", true)
+		if err != nil {
+			return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was changed.")), nil
+		}
 		element, err := req.RequireString("element")
 		if err != nil {
 			return mcp.NewToolResultError("Parameter 'element' is required"), nil
@@ -693,7 +700,6 @@ func configAddValueHandler(r *pihole.Registry) server.ToolHandlerFunc {
 
 		path := "/config/" + escapeConfigElement(element) + "/" + pihole.EscapePathSegment(value)
 
-		restart := req.GetBool("restart", true)
 		if !restart {
 			path += "?restart=false"
 		}
@@ -723,6 +729,10 @@ func configRemoveValueHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		restart, err := boolArg(req, "restart", true)
+		if err != nil {
+			return mcp.NewToolResultError(withAdvice(err.Error(), "Nothing was changed.")), nil
+		}
 		element, err := req.RequireString("element")
 		if err != nil {
 			return mcp.NewToolResultError("Parameter 'element' is required"), nil
@@ -753,7 +763,6 @@ func configRemoveValueHandler(r *pihole.Registry) server.ToolHandlerFunc {
 
 		path := "/config/" + escapeConfigElement(element) + "/" + pihole.EscapePathSegment(value)
 
-		restart := req.GetBool("restart", true)
 		if !restart {
 			path += "?restart=false"
 		}

@@ -71,7 +71,10 @@ func queriesSearchHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		// FTL only reads the long-term database when asked. Without this the
 		// tool searched FTL's in-memory window whatever from/until said, so a
 		// range older than that window returned zero rows and no explanation.
-		disk := req.GetBool("disk", false)
+		disk, err := boolArg(req, "disk", false)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		if disk {
 			params["disk"] = "true"
 		}

@@ -205,7 +205,10 @@ func statsTopDomainsHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		blocked := req.GetBool("blocked", false)
+		blocked, err := boolArg(req, "blocked", false)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 
 		path := fmt.Sprintf("/stats/top_domains?count=%d&blocked=%t", count, blocked)
 		var result pihole.TopItems
@@ -249,7 +252,10 @@ func statsTopClientsHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		blocked := req.GetBool("blocked", false)
+		blocked, err := boolArg(req, "blocked", false)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 
 		path := fmt.Sprintf("/stats/top_clients?count=%d&blocked=%t", count, blocked)
 		var result pihole.TopItems
@@ -442,7 +448,10 @@ func statsDatabaseTopDomainsHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		blocked := req.GetBool("blocked", false)
+		blocked, err := boolArg(req, "blocked", false)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 
 		params := map[string]string{
 			"from":    from,
@@ -491,7 +500,10 @@ func statsDatabaseTopClientsHandler(r *pihole.Registry) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		blocked := req.GetBool("blocked", false)
+		blocked, err := boolArg(req, "blocked", false)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 
 		params := map[string]string{
 			"from":    from,

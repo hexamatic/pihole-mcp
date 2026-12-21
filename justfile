@@ -153,9 +153,12 @@ dev-logs:
 integration:
     PIHOLE_URL=http://localhost:$PIHOLE_DEV_PORT PIHOLE_PASSWORD=test go test -tags=integration -race -count=1 ./...
 
-# Run multi-instance integration tests against both local Pi-holes
+# Run multi-instance integration tests against both local Pi-holes. The
+# package's single-instance tests run too, so they need PIHOLE_URL as well:
+# without it they fall back to port 8081 whatever PIHOLE_DEV_PORT says.
 [group('dev')]
 integration-multi:
+    PIHOLE_URL=http://localhost:$PIHOLE_DEV_PORT PIHOLE_PASSWORD=test \
     PIHOLE_1_URL=http://localhost:$PIHOLE_DEV_PORT PIHOLE_1_PASSWORD=test \
     PIHOLE_2_URL=http://localhost:$PIHOLE_DEV_PORT_2 PIHOLE_2_PASSWORD=test \
     go test -tags=integration -race -count=1 ./internal/pihole/
