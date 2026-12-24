@@ -8,6 +8,10 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+### Added
+
+- **Custom headers for a Pi-hole behind an authenticating reverse proxy.** Users who do not use Pi-hole's own authentication but reach it through a proxy that authenticates callers itself — Cloudflare Access, Authentik, Authelia, nginx `auth_request` — could not get the server past the proxy. `PIHOLE_CUSTOM_HEADERS` (or `PIHOLE_CUSTOM_HEADERS_FILE`, and `PIHOLE_<n>_CUSTOM_HEADERS` / `PIHOLE_<n>_CUSTOM_HEADERS_FILE` per numbered instance) attaches extra headers, such as Cloudflare Access's `CF-Access-Client-Id` and `CF-Access-Client-Secret`, to every request including the login and the logout. Entries are `Name: value` pairs separated by newlines; `Host`, `Content-Length`, `Connection`, `Content-Type`, `Accept-Encoding`, `Transfer-Encoding`, `Idempotency-Key`, `X-Idempotency-Key` and `X-FTL-SID` are refused at startup. A static header suits long-lived credentials such as service tokens; short-lived ones such as OAuth2 Bearer tokens expire and are not refreshed.
+
 ## [v0.11.0] - 2026-12-21
 
 ### Highlights

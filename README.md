@@ -177,10 +177,42 @@ It exits non-zero if any instance fails, and prints what to change. It also warn
 | `PIHOLE_TRUSTED_PROXIES` | No | - | Comma-separated IPs or CIDR blocks whose `X-Forwarded-For` the rate limiter believes. Unset means the header is ignored. |
 | `PIHOLE_BACKUP_DIR` | No | - | Absolute path of an existing directory to keep teleporter backups in. When set, `pihole_teleporter_export` writes only inside it and `pihole_teleporter_import` reads only from it, and the server never removes anything there. Unset, backups go to the system temp directory by default, where the server removes its own after a day, and any absolute path is accepted. |
 | `PIHOLE_TLS_SKIP_VERIFY` | No | `false` | Disable TLS certificate verification for Pi-hole connections. Only for instances serving self-signed certificates. A trusted certificate is preferable where possible. |
+| `PIHOLE_CUSTOM_HEADERS` | No | - | Extra headers attached to every request, including the login and the logout — for Pi-hole instances behind an authenticating reverse proxy (Cloudflare Access, Authentik, Authelia, nginx `auth_request`). Newline-separated `Name: value` pairs. See [Custom headers](#custom-headers-reverse-proxy-authentication). |
+| `PIHOLE_CUSTOM_HEADERS_FILE` | No | - | Path to a file holding the same `Name: value` pairs, so credentials stay out of `ps`. Mutually exclusive with `PIHOLE_CUSTOM_HEADERS`. |
 | `TZ` | No | System timezone (UTC in Docker) | IANA timezone for rendered timestamps (e.g. `Australia/Adelaide`). Timezone data is embedded in the binary, so this works in the Docker image out of the box. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | No | - | OpenTelemetry collector endpoint. Setting it enables tracing; ignored in slim builds. |
 
 Application passwords are recommended for automation: they bypass TOTP 2FA and can be revoked independently.
+
+### Custom headers (reverse-proxy authentication)
+
+First, if your proxy accepts HTTP Basic — Authentik with an app password does, as do most others — no extra variable is needed: `PIHOLE_URL` can carry the credentials, and the server sends them on every request and hides them wherever it prints the URL:
+
+```json
+{
+  "PIHOLE_URL": "https://svc-pihole:<app password>@pihole.example.com",
+  "PIHOLE_PASSWORD": "your-pihole-password"
+}
+```
+
+`PIHOLE_PASSWORD` stays the Pi-hole password. Percent-encode any `/`, `?`, `#` or `@` in the app password. With forward auth, your proxy must also pass the `Authorization` header through to the outpost.
+
+Some gateways cannot be reached that way: Cloudflare Access, for example, wants `CF-Access-Client-Id` and `CF-Access-Client-Secret` on every request, and that is the sort of case `PIHOLE_CUSTOM_HEADERS` is for. Set it to have the MCP server attach such headers to every request, the login and the logout included:
+
+```json
+{
+  "PIHOLE_URL": "https://pihole.example.com",
+  "PIHOLE_PASSWORD": "your-pihole-password",
+  "PIHOLE_CUSTOM_HEADERS": "CF-Access-Client-Id: <client id>\nCF-Access-Client-Secret: <client secret>"
+}
+```
+
+Entries are `Name: value` pairs separated by newlines; a value may itself contain semicolons or colons, as a cookie or a Basic-auth credential does, because only the first colon separates name from value. Prefer `PIHOLE_CUSTOM_HEADERS_FILE` with a mounted secret when the value is a credential, so it stays out of `ps` and the container inspection; it covers shells where newlines are awkward.
+
+A static header suits long-lived credentials such as service tokens. Short-lived ones such as OAuth2 Bearer tokens expire and are not refreshed, so the proxy starts refusing requests until the variable is updated.
+
+`Host`, `Content-Length`, `Connection`, `Content-Type`, `Accept-Encoding`, `Transfer-Encoding`, `Idempotency-Key`, `X-Idempotency-Key` and `X-FTL-SID` are managed by the server and rejected at startup. `PIHOLE_PASSWORD` is still required: the proxy header authenticates the server to the proxy, the Pi-hole password authenticates it to Pi-hole. Set `PIHOLE_PASSWORD` to an empty string if the Pi-hole itself runs without a password.
+
 
 `PIHOLE_HTTP_AUTH_TOKEN`, `PIHOLE_HTTP_AUTH_TOKEN_FILE`, `PIHOLE_RATE_LIMIT`, `PIHOLE_ALLOWED_ORIGINS` and `PIHOLE_TRUSTED_PROXIES` only apply to the `http` and `sse` transports; stdio is a single-process, single-user channel by definition and isn't gated. See [Security](#security-http-and-sse-transports) before exposing either transport beyond loopback.
 
@@ -230,6 +262,7 @@ To manage more than one Pi-hole, configure numbered instances instead of `PIHOLE
 | `PIHOLE_1_URL`, `PIHOLE_2_URL`, … | Yes | Base URL of each instance (contiguous from 1) |
 | `PIHOLE_1_PASSWORD`, `PIHOLE_2_PASSWORD`, … | Yes | Password for the matching instance |
 | `PIHOLE_1_NAME`, `PIHOLE_2_NAME`, … | No | Friendly name (default `instance-1`, `instance-2`, …) |
+| `PIHOLE_1_CUSTOM_HEADERS`, `PIHOLE_2_CUSTOM_HEADERS`, … | No | Per-instance custom headers, same newline-separated `Name: value` format as `PIHOLE_CUSTOM_HEADERS`. `PIHOLE_<n>_CUSTOM_HEADERS_FILE` also exists. |
 
 ```json
 {

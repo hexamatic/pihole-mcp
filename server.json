@@ -50,6 +50,19 @@
           "format": "string"
         },
         {
+          "name": "PIHOLE_CUSTOM_HEADERS",
+          "description": "Extra headers attached to every request, for a Pi-hole behind an authenticating reverse proxy (Cloudflare Access, Authentik, Authelia). Newline-separated \"Name: value\" pairs, e.g. \"CF-Access-Client-Id: <client id>\\nCF-Access-Client-Secret: <client secret>\".",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "PIHOLE_CUSTOM_HEADERS_FILE",
+          "description": "Path to a file holding custom headers in the same newline-separated \"Name: value\" format, so credentials stay out of the process list. Mutually exclusive with PIHOLE_CUSTOM_HEADERS.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
           "name": "TZ",
           "description": "IANA timezone for rendered timestamps, e.g. Australia/Adelaide. Defaults to UTC in the container.",
           "isRequired": false,
