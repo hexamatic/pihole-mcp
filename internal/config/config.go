@@ -81,9 +81,10 @@ type InstanceConfig struct {
 	Password string
 
 	// CustomHeaders are extra headers attached to every request to this
-	// instance, including the login. Used for reverse proxies in front of
-	// Pi-hole (Authentik, Authelia, nginx auth_request) that authenticate the
-	// server itself, e.g. Authorization or X-Proxy-Authorization. Nil when
+	// instance, including the login and the logout. Used for reverse proxies
+	// in front of Pi-hole (Cloudflare Access, Authentik, Authelia, nginx
+	// auth_request) that authenticate the server itself, e.g. an
+	// Authorization header or a Cloudflare Access service token. Nil when
 	// unset.
 	CustomHeaders http.Header
 }
@@ -408,50 +409,58 @@ func loadInstance(prefix, name string) (InstanceConfig, error) {
 // when the inline variable is unset, into an http.Header: the single instance
 // reads "PIHOLE_CUSTOM_HEADERS" and "PIHOLE_CUSTOM_HEADERS_FILE"; a numbered
 // instance reads "PIHOLE_<n>_CUSTOM_HEADERS" and "PIHOLE_<n>_CUSTOM_HEADERS_FILE".
-// Entries are "Name: value" pairs separated by newlines or semicolons; a value
-// may itself contain colons, as a Basic-auth credential does, because only the
-// first colon separates name from value.
+// Entries are "Name: value" pairs separated by newlines, because a value may
+// itself contain semicolons or colons, as a cookie or a Basic-auth credential
+// does; only the first colon separates name from value. The _FILE variant
+// covers shells where newlines are awkward. Errors name the variable, the
+// entry and the reason, never the entry's contents, which are credentials.
 func loadCustomHeaders(prefix string) (http.Header, error) {
 	inline, inlineSet := os.LookupEnv(prefix + "_CUSTOM_HEADERS")
 	path, pathSet := os.LookupEnv(prefix + "_CUSTOM_HEADERS_FILE")
 	if inlineSet && pathSet {
 		return nil, fmt.Errorf("set either %s_CUSTOM_HEADERS or %s_CUSTOM_HEADERS_FILE, not both", prefix, prefix)
 	}
-	var raw string
+	var raw, source string
 	switch {
 	case pathSet:
-		content, err := os.ReadFile(path)
+		content, err := os.ReadFile(path) //nolint:gosec // G304: reading the operator-nominated header file is the point of this variable
 		if err != nil {
 			return nil, fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q could not be read: %w", prefix, path, err)
 		}
 		raw = string(content)
+		source = prefix + "_CUSTOM_HEADERS_FILE"
+		if strings.TrimSpace(raw) == "" {
+			return nil, fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q is empty; write the headers to it or unset the variable", prefix, path)
+		}
 	case inlineSet:
 		raw = inline
+		source = prefix + "_CUSTOM_HEADERS"
 	default:
 		return nil, nil
 	}
 
 	header := http.Header{}
-	for _, entry := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == ';' }) {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
+	for i, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
-		name, value, found := strings.Cut(entry, ":")
+		name, value, found := strings.Cut(line, ":")
 		name = strings.TrimSpace(name)
 		value = strings.TrimSpace(value)
 		if !found || name == "" {
-			return nil, fmt.Errorf("%s_CUSTOM_HEADERS entry %q is not a \"Name: value\" pair", prefix, entry)
+			return nil, fmt.Errorf("%s entry %d is not a \"Name: value\" pair", source, i+1)
 		}
 		if !validHeaderName(name) {
-			return nil, fmt.Errorf("%s_CUSTOM_HEADERS entry %q has an invalid header name", prefix, entry)
+			return nil, fmt.Errorf("%s entry %d has an invalid header name: ASCII letters, digits and !#$%%&'*+-.^_`|~ only", source, i+1)
+		}
+		if hasControlChar(value) {
+			return nil, fmt.Errorf("%s entry %d has a control character in its value", source, i+1)
 		}
 		key := http.CanonicalHeaderKey(name)
-		// Headers the transport owns would break the request itself, and
-		// X-FTL-SID is set per request from the login session.
-		for _, managed := range []string{"Host", "Content-Length", "Connection", "X-FTL-SID"} {
+		for _, managed := range managedHeaders {
 			if strings.EqualFold(name, managed) {
-				return nil, fmt.Errorf("%s_CUSTOM_HEADERS cannot set %s; it is managed by the server", prefix, managed)
+				return nil, fmt.Errorf("%s entry %d cannot set %s; it is managed by the server", source, i+1, managed)
 			}
 		}
 		header.Set(key, value)
@@ -462,18 +471,54 @@ func loadCustomHeaders(prefix string) (http.Header, error) {
 	return header, nil
 }
 
+// managedHeaders are refused in custom headers: the first four belong to the
+// transport or the request body, Go only decompresses a gzip reply when it
+// added Accept-Encoding itself, and the transport treats a request carrying
+// an idempotency key as safe to resend, which would silently replay a write
+// after a dropped connection. X-FTL-SID is set per request from the login
+// session.
+var managedHeaders = []string{
+	"Host",
+	"Content-Length",
+	"Connection",
+	"Content-Type",
+	"Accept-Encoding",
+	"Transfer-Encoding",
+	"Idempotency-Key",
+	"X-Idempotency-Key",
+	"X-FTL-SID",
+}
+
 // validHeaderName reports whether name is a valid RFC 9110 header name: a
-// non-empty run of token characters only.
+// non-empty run of ASCII token characters only. Unicode letters are refused,
+// because the HTTP library rejects a request whose header name carries one.
 func validHeaderName(name string) bool {
 	if name == "" {
 		return false
 	}
-	for _, r := range name {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("!#$%&'*+-.^_`|~", r) {
+	for i := 0; i < len(name); i++ {
+		if !isTokenChar(name[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+func isTokenChar(b byte) bool {
+	switch {
+	case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', '0' <= b && b <= '9':
+		return true
+	}
+	return strings.IndexByte("!#$%&'*+-.^_`|~", b) >= 0
+}
+
+func hasControlChar(value string) bool {
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // parseList splits a comma-separated environment value, trimming each entry and
