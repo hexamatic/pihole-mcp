@@ -294,7 +294,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, result any) 
 			return err
 		}
 
-		newSID, retryErr := c.handleAuthRetry(ctx, sid)
+		newSID, retryErr := c.handleAuthRetry(ctx, sid, err)
 		if retryErr != nil {
 			return retryErr
 		}
@@ -363,7 +363,7 @@ func (c *Client) PostMultipartReader(ctx context.Context, path, name string, fil
 		if !errors.As(err, &authErr) {
 			return err
 		}
-		newSID, err := c.handleAuthRetry(ctx, sid)
+		newSID, err := c.handleAuthRetry(ctx, sid, err)
 		if err != nil {
 			return err
 		}
@@ -451,25 +451,40 @@ func (c *Client) Close() {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := c.logout(context.Background(), sid); err != nil {
+		return
+	}
+
+	c.mu.Lock()
+	c.sid = ""
+	c.mu.Unlock()
+}
+
+// logoutTimeout bounds a logout, which is only ever a courtesy to Pi-hole's
+// session pool and must not hold up shutdown or a re-login for long.
+const logoutTimeout = 5 * time.Second
+
+// logout ends session sid with DELETE /api/auth. It returns an error only
+// when no reply came back; whatever Pi-hole answers, there is nothing more to
+// try, and a session that was not ended times out on its own. It does not
+// touch c.sid, so a caller may hold c.mu.
+func (c *Client) logout(ctx context.Context, sid string) error {
+	ctx, cancel := context.WithTimeout(ctx, logoutTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.baseURL+"/api/auth", nil)
 	if err != nil {
-		return
+		return err
 	}
 	c.applyCustomHeaders(req.Header)
 	req.Header.Set("X-FTL-SID", sid)
 
 	resp, err := send(c.httpClient, req)
 	if err != nil {
-		return
+		return err
 	}
 	_ = resp.Body.Close()
-
-	c.mu.Lock()
-	c.sid = ""
-	c.mu.Unlock()
+	return nil
 }
 
 // maxErrorBody bounds how much of an error response is read. FTL's error
@@ -519,7 +534,7 @@ func (c *Client) doRaw(ctx context.Context, hc *http.Client, method, path string
 		if !errors.As(err, &authErr) {
 			return err
 		}
-		newSID, err := c.handleAuthRetry(ctx, sid)
+		newSID, err := c.handleAuthRetry(ctx, sid, err)
 		if err != nil {
 			return err
 		}
@@ -635,9 +650,20 @@ func (c *Client) parseError(statusCode int, header http.Header, path string, bod
 	} else {
 		apiErr.Key = "unknown"
 		apiErr.Message = fmt.Sprintf("HTTP %d", statusCode)
+		apiErr.NotFromPiHole = !isSessionReply(body)
 	}
 
 	return classifyError(apiErr)
+}
+
+// isSessionReply reports whether body is FTL's session object, which is how
+// it refuses a login ({"session":{"valid":false,"message":"password
+// incorrect"}}) instead of with its error envelope.
+func isSessionReply(body []byte) bool {
+	var reply struct {
+		Session json.RawMessage `json:"session"`
+	}
+	return json.Unmarshal(body, &reply) == nil && len(reply.Session) > 0 && string(reply.Session) != "null"
 }
 
 // isAuthError checks if an error is an AuthError.

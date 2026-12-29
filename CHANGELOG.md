@@ -14,7 +14,12 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ### Changed
 
+- **A refusal from a proxy in front of Pi-hole is no longer reported as a wrong password.** A 401 or 403 without Pi-hole's reply format came from something in front of Pi-hole, and the error used to say to check `PIHOLE_PASSWORD`, which cannot help. It now says the refusal did not come from Pi-hole and how to give the server credentials the proxy accepts, in tool errors and in `-check`. `-check` also gives the password advice for Pi-hole's own refusal, which it used to leave out.
 - **A redirect to a sign-in page now says how to get past it.** When something in front of Pi-hole redirects the server to a sign-in page, the error used to say only to point `PIHOLE_URL` somewhere else. It now also says how to give the server credentials the proxy accepts: `user:password` in `PIHOLE_URL` for HTTP Basic, or `PIHOLE_CUSTOM_HEADERS` for anything else.
+
+### Fixed
+
+- **A proxy refusing a request no longer leaves a Pi-hole session behind.** On a 401 the server logs in again, and the old session was left to time out. When the 401 came from a proxy rather than Pi-hole, that session was still live and held one of Pi-hole's API seats (`webserver.api.max_sessions`, 16 by default) for 30 minutes, so a proxy that refused now and then could fill the pool and lock out the web interface. The old session is now logged out first.
 
 ## [v0.11.0] - 2026-12-21
 

@@ -31,6 +31,13 @@ type APIError struct {
 	// Pi-hole does not currently send one on any 429, but honouring it costs
 	// nothing and means we follow the server the day it starts.
 	RetryAfter time.Duration
+
+	// NotFromPiHole is set when the reply carried neither FTL's error
+	// envelope nor its session object, so something in front of Pi-hole
+	// answered instead. A 401 or 403 like that is an authenticating proxy
+	// refusing this server, and the fix is the credentials the proxy wants,
+	// not the Pi-hole password.
+	NotFromPiHole bool
 }
 
 func (e *APIError) Error() string {

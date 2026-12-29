@@ -102,16 +102,29 @@ func (c *Client) ensureAuth(ctx context.Context) (string, error) {
 	return c.sid, nil
 }
 
-// handleAuthRetry re-authenticates after a 401 response.
+// handleAuthRetry re-authenticates after cause, a 401 response.
 // Uses compare-and-swap to avoid thundering herd: if another goroutine
 // already refreshed, we use the new SID without re-authenticating.
-func (c *Client) handleAuthRetry(ctx context.Context, oldSID string) (string, error) {
+//
+// A 401 from Pi-hole means the session is already gone there. A 401 that did
+// not come from Pi-hole is a proxy in front of it refusing the request, and
+// the session may still be live, holding one of webserver.api.max_sessions
+// seats until it times out. It is logged out first, so a proxy that refuses
+// now and then does not fill the pool with abandoned sessions and lock out the
+// web interface. The login still follows: a proxy that rewrites the body of
+// Pi-hole's own 401 looks the same, and the session it hides must be replaced.
+func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	// Another goroutine already refreshed.
 	if c.sid != oldSID {
 		return c.sid, nil
+	}
+
+	var authErr *AuthError
+	if oldSID != "" && errors.As(cause, &authErr) && authErr.NotFromPiHole {
+		_ = c.logout(ctx, oldSID)
 	}
 
 	// Clear stale SID and re-authenticate.

@@ -203,7 +203,7 @@ func (c *Client) ftlUptime(ctx context.Context) (time.Duration, error) {
 	var authErr *AuthError
 	if errors.As(err, &authErr) {
 		// A restarted FTL may not have kept this session.
-		if sid, err = c.handleAuthRetry(ctx, sid); err != nil {
+		if sid, err = c.handleAuthRetry(ctx, sid, err); err != nil {
 			return 0, err
 		}
 		err = c.doRequest(ctx, http.MethodGet, "/info/ftl", sid, nil, &info)
