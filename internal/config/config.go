@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -78,6 +79,14 @@ type InstanceConfig struct {
 
 	// Password is the admin password or application password for the Pi-hole API.
 	Password string
+
+	// CustomHeaders are extra headers attached to every request to this
+	// instance, including the login and the logout. Used for reverse proxies
+	// in front of Pi-hole (Cloudflare Access, Authentik, Authelia, nginx
+	// auth_request) that authenticate the server itself, e.g. an
+	// Authorization header or a Cloudflare Access service token. Nil when
+	// unset.
+	CustomHeaders http.Header
 }
 
 // Config holds the Pi-hole MCP server configuration.
@@ -389,7 +398,193 @@ func loadInstance(prefix, name string) (InstanceConfig, error) {
 	if !ok {
 		return InstanceConfig{}, fmt.Errorf("%s_PASSWORD is required (set to empty string for no-password Pi-hole instances)", prefix)
 	}
-	return InstanceConfig{Name: name, URL: rawURL, Password: pw}, nil
+	headers, source, err := loadCustomHeaders(prefix)
+	if err != nil {
+		return InstanceConfig{}, err
+	}
+	// net/http turns credentials in the URL into an Authorization header only
+	// when the request has none, so a custom one would silently replace them on
+	// every request, the login and the logout included.
+	if u.User != nil && headers.Get("Authorization") != "" {
+		return InstanceConfig{}, fmt.Errorf("%s_URL carries credentials and %s sets Authorization, which would replace them "+
+			"on every request; keep the credentials in one place", prefix, source)
+	}
+	return InstanceConfig{Name: name, URL: rawURL, Password: pw, CustomHeaders: headers}, nil
+}
+
+// loadCustomHeaders reads <prefix>_CUSTOM_HEADERS, or <prefix>_CUSTOM_HEADERS_FILE
+// when the inline variable is unset, into an http.Header: the single instance
+// reads "PIHOLE_CUSTOM_HEADERS" and "PIHOLE_CUSTOM_HEADERS_FILE"; a numbered
+// instance reads "PIHOLE_<n>_CUSTOM_HEADERS" and "PIHOLE_<n>_CUSTOM_HEADERS_FILE".
+// Entries are "Name: value" pairs, one per line (a line break, or the two
+// characters \n), because a value may itself contain semicolons or colons, as
+// a cookie or a Basic-auth credential does; only the first colon separates
+// name from value. Errors name the variable, the
+// line and the reason, never the line's contents, which are credentials. The
+// second result names the variable the headers came from, for later errors.
+func loadCustomHeaders(prefix string) (http.Header, string, error) {
+	inline, inlineSet := os.LookupEnv(prefix + "_CUSTOM_HEADERS")
+	path, pathSet := os.LookupEnv(prefix + "_CUSTOM_HEADERS_FILE")
+	if inlineSet && pathSet {
+		return nil, "", fmt.Errorf("set either %s_CUSTOM_HEADERS or %s_CUSTOM_HEADERS_FILE, not both", prefix, prefix)
+	}
+	var raw, source string
+	escaped := false
+	switch {
+	case pathSet:
+		content, err := os.ReadFile(path) //nolint:gosec // G304: reading the operator-nominated header file is the point of this variable
+		if err != nil {
+			return nil, "", fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q could not be read: %w", prefix, path, err)
+		}
+		// Windows Notepad starts a UTF-8 file with a byte-order mark, which
+		// would otherwise be read as part of the first header's name.
+		raw = strings.TrimPrefix(string(content), "\ufeff")
+		source = prefix + "_CUSTOM_HEADERS_FILE"
+		if strings.TrimSpace(raw) == "" {
+			return nil, "", fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q is empty; write the headers to it or unset the variable", prefix, path)
+		}
+	case inlineSet:
+		raw = inline
+		source = prefix + "_CUSTOM_HEADERS"
+		escaped = true
+	default:
+		return nil, "", nil
+	}
+
+	header := http.Header{}
+	firstLine := map[string]int{}
+	for i, line := range headerLines(raw, escaped) {
+		n := i + 1
+		// Only spaces and tabs are trimmed. Any control character at either
+		// end, a CR that is not part of a CRLF line end included, stays for
+		// the check below to refuse, rather than being dropped from the value
+		// without a word.
+		line = strings.Trim(line, " \t")
+		if line == "" {
+			continue
+		}
+		name, value, found := strings.Cut(line, ":")
+		name = strings.Trim(name, " \t")
+		value = strings.Trim(value, " \t")
+		if !found || name == "" {
+			return nil, "", fmt.Errorf("%s line %d is not a \"Name: value\" pair", source, n)
+		}
+		if !validHeaderName(name) {
+			return nil, "", fmt.Errorf("%s line %d has an invalid header name: ASCII letters, digits and !#$%%&'*+-.^_`|~ only", source, n)
+		}
+		if value == "" {
+			return nil, "", fmt.Errorf("%s line %d has nothing after the colon. A proxy credential is never empty, "+
+				"so this is usually a shell variable that was not set", source, n)
+		}
+		if hasControlChar(value) {
+			return nil, "", fmt.Errorf("%s line %d has a control character in its value", source, n)
+		}
+		key := http.CanonicalHeaderKey(name)
+		for _, managed := range managedHeaders {
+			if strings.EqualFold(name, managed) {
+				return nil, "", fmt.Errorf("%s line %d cannot set %s; it is managed by the server", source, n, managed)
+			}
+		}
+		// A repeated name would keep only the last value, so a credential on
+		// the first line would be dropped without a word.
+		if first, repeated := firstLine[key]; repeated {
+			return nil, "", fmt.Errorf("%s line %d sets %s again (it is already set on line %d); give each header once", source, n, key, first)
+		}
+		firstLine[key] = n
+		header.Set(key, value)
+	}
+	if len(header) == 0 {
+		return nil, "", nil
+	}
+	return header, source, nil
+}
+
+// headerLines splits custom headers into lines at a line feed or a CRLF and,
+// when escaped is set, at the two characters \n. The variable sets escaped,
+// for the places a setting takes a single line: an MCP Registry install form,
+// docker --env-file, systemd. A file is read with real line breaks only, so a
+// value that contains a backslash followed by n goes there.
+//
+// It reads raw once, left to right, and changes nothing in it. Rewriting the
+// text in steps instead (decoding \n, then folding CRLF) let one step build a
+// separator out of what another left, and a CR before the two characters \n
+// vanished from the value rather than being refused.
+func headerLines(raw string, escaped bool) []string {
+	var lines []string
+	start := 0
+	for i := 0; i < len(raw); {
+		width := 0
+		switch {
+		case raw[i] == '\n':
+			width = 1
+		case raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n':
+			width = 2
+		case escaped && raw[i] == '\\' && i+1 < len(raw) && raw[i+1] == 'n':
+			width = 2
+		}
+		if width == 0 {
+			i++
+			continue
+		}
+		lines = append(lines, raw[start:i])
+		i += width
+		start = i
+	}
+	return append(lines, raw[start:])
+}
+
+// managedHeaders are refused in custom headers:
+//   - Host, Content-Length, Connection, Content-Type and Transfer-Encoding
+//     belong to the transport or the request body;
+//   - Upgrade is refused by Go's HTTP/2 client before the request is sent, so
+//     every request over HTTPS to a proxy that negotiates HTTP/2 would fail;
+//   - Go only decompresses a gzip reply when it added Accept-Encoding itself;
+//   - the transport treats a request carrying an idempotency key as safe to
+//     resend, which would silently replay a write after a dropped connection;
+//   - X-FTL-SID is set per request from the login session.
+var managedHeaders = []string{
+	"Host",
+	"Content-Length",
+	"Connection",
+	"Content-Type",
+	"Transfer-Encoding",
+	"Upgrade",
+	"Accept-Encoding",
+	"Idempotency-Key",
+	"X-Idempotency-Key",
+	"X-FTL-SID",
+}
+
+// validHeaderName reports whether name is a valid RFC 9110 header name: a
+// non-empty run of ASCII token characters only. Unicode letters are refused,
+// because the HTTP library rejects a request whose header name carries one.
+func validHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if !isTokenChar(name[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isTokenChar(b byte) bool {
+	switch {
+	case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', '0' <= b && b <= '9':
+		return true
+	}
+	return strings.IndexByte("!#$%&'*+-.^_`|~", b) >= 0
+}
+
+func hasControlChar(value string) bool {
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // parseList splits a comma-separated environment value, trimming each entry and

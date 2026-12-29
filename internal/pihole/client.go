@@ -21,11 +21,15 @@ import (
 // Client is an HTTP client for the Pi-hole v6 REST API.
 // It handles session-based authentication transparently.
 type Client struct {
-	name       string
-	baseURL    string
-	password   string
-	httpClient *http.Client
-	retry      RetryPolicy
+	name     string
+	baseURL  string
+	password string
+	// customHeaders are attached to every request, including the login and
+	// the logout, for reverse proxies in front of Pi-hole that authenticate
+	// the server.
+	customHeaders http.Header
+	httpClient    *http.Client
+	retry         RetryPolicy
 	// restartWait bounds AwaitRestart; zero means restartWaitTimeout.
 	restartWait time.Duration
 	// locks serialises this server's read-then-write sequences (locks.go).
@@ -74,6 +78,31 @@ func WithTLSSkipVerify(skip bool) Option {
 	}
 }
 
+// WithCustomHeaders sets headers attached to every request to this instance,
+// including the login and the logout. Used for reverse proxies (Cloudflare
+// Access, Authentik, Authelia, nginx auth_request) that authenticate the
+// server in front of Pi-hole.
+func WithCustomHeaders(h http.Header) Option {
+	return func(c *Client) {
+		if len(h) == 0 {
+			return
+		}
+		c.customHeaders = h.Clone()
+	}
+}
+
+// applyCustomHeaders attaches the custom headers for a reverse proxy in
+// front of Pi-hole to a request the client builds itself, the login and the
+// logout included, so the proxy lets every request through, not only the ones
+// the API paths send.
+func (c *Client) applyCustomHeaders(h http.Header) {
+	for name, values := range c.customHeaders {
+		for _, v := range values {
+			h.Add(name, v)
+		}
+	}
+}
+
 // WithHTTPClient sets a custom HTTP client (useful for testing).
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *Client) {
@@ -109,7 +138,10 @@ func (e *RedirectError) Error() string {
 	default:
 		return fmt.Sprintf("pi-hole's address redirected to %s, which is not Pi-hole's API: probably a sign-in page "+
 			"or another service in front of it. This server needs the API itself, and %s, "+
-			"so set PIHOLE_URL to an address that reaches Pi-hole without redirecting", e.Location, follow)
+			"so set PIHOLE_URL to an address that reaches Pi-hole without redirecting. If an authenticating proxy "+
+			"sent it there, give this server credentials the proxy accepts instead: user:password in PIHOLE_URL "+
+			"for HTTP Basic, or PIHOLE_CUSTOM_HEADERS for anything else, such as a Cloudflare Access service token "+
+			"(PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance)", e.Location, follow)
 	}
 }
 
@@ -350,6 +382,7 @@ func (c *Client) sendMultipart(ctx context.Context, path, sid string, body []byt
 		return fmt.Errorf("creating multipart request: %w", err)
 	}
 	req.Header.Set("Content-Type", contentType)
+	c.applyCustomHeaders(req.Header)
 	req.Header.Set("X-FTL-SID", sid)
 
 	resp, err := send(c.httpClient, req)
@@ -425,6 +458,7 @@ func (c *Client) Close() {
 	if err != nil {
 		return
 	}
+	c.applyCustomHeaders(req.Header)
 	req.Header.Set("X-FTL-SID", sid)
 
 	resp, err := send(c.httpClient, req)
@@ -577,6 +611,7 @@ func (c *Client) buildRequest(ctx context.Context, method, path, sid string, bod
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	c.applyCustomHeaders(req.Header)
 	if sid != "" {
 		req.Header.Set("X-FTL-SID", sid)
 	}

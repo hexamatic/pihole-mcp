@@ -2,6 +2,7 @@ package pihole
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 )
 
@@ -10,6 +11,9 @@ type InstanceConfig struct {
 	Name     string
 	URL      string
 	Password string
+	// CustomHeaders are attached to every request to this instance, including
+	// the login, for reverse proxies that authenticate the server.
+	CustomHeaders http.Header
 }
 
 // Registry holds one or more named Pi-hole clients. The first instance in
@@ -30,7 +34,7 @@ func NewRegistry(instances []InstanceConfig, opts ...Option) *Registry {
 		order:   make([]string, 0, len(instances)),
 	}
 	for _, ic := range instances {
-		clientOpts := append([]Option{WithName(ic.Name)}, opts...)
+		clientOpts := append([]Option{WithName(ic.Name), WithCustomHeaders(ic.CustomHeaders)}, opts...)
 		r.clients[ic.Name] = New(ic.URL, ic.Password, clientOpts...)
 		r.order = append(r.order, ic.Name)
 	}

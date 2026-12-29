@@ -8,6 +8,14 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+### Added
+
+- **A Pi-hole behind an authenticating proxy that needs more than HTTP Basic can now be reached.** Cloudflare Access, for example, wants a service token's `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers on every request, and the server had no way to send them. `PIHOLE_CUSTOM_HEADERS` (`PIHOLE_<n>_CUSTOM_HEADERS` for a numbered instance) adds `Name: value` headers, one per line or separated by `\n`, to every request to that Pi-hole, the login and the logout included, and `PIHOLE_CUSTOM_HEADERS_FILE` reads them from a file such as a mounted secret. They are checked at startup: a malformed line, a header given twice or left empty, a header the server manages itself, or an `Authorization` header beside credentials in `PIHOLE_URL` is refused, naming the variable and the line but never the value, and `-check` lists the header names it read. A proxy that takes HTTP Basic, such as Authentik with an app password, already works with the credentials in `PIHOLE_URL`, and the README now says so. Contributed by [@cuthulino](https://github.com/cuthulino) ([#120](https://github.com/hexamatic/pihole-mcp/pull/120)).
+
+### Changed
+
+- **A redirect to a sign-in page now says how to get past it.** When something in front of Pi-hole redirects the server to a sign-in page, the error used to say only to point `PIHOLE_URL` somewhere else. It now also says how to give the server credentials the proxy accepts: `user:password` in `PIHOLE_URL` for HTTP Basic, or `PIHOLE_CUSTOM_HEADERS` for anything else.
+
 ## [v0.11.0] - 2026-12-21
 
 ### Highlights

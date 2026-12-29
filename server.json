@@ -50,6 +50,13 @@
           "format": "string"
         },
         {
+          "name": "PIHOLE_CUSTOM_HEADERS",
+          "description": "Headers for a Pi-hole behind an authenticating proxy that needs more than HTTP Basic, such as Cloudflare Access. One \"Name: value\" pair per line; on a single line, separate them with \\n.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
           "name": "TZ",
           "description": "IANA timezone for rendered timestamps, e.g. Australia/Adelaide. Defaults to UTC in the container.",
           "isRequired": false,
