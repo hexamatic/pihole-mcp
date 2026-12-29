@@ -538,6 +538,9 @@ func headerLines(raw string, escaped bool) []string {
 //     belong to the transport or the request body;
 //   - Upgrade is refused by Go's HTTP/2 client before the request is sent, so
 //     every request over HTTPS to a proxy that negotiates HTTP/2 would fail;
+//   - Go leaves out a Trailer set by hand over HTTP/1.1, and Keep-Alive and
+//     Proxy-Connection over HTTP/2, so the proxy would never see them while
+//     -check listed them as sent;
 //   - Go only decompresses a gzip reply when it added Accept-Encoding itself;
 //   - the transport treats a request carrying an idempotency key as safe to
 //     resend, which would silently replay a write after a dropped connection;
@@ -549,6 +552,9 @@ var managedHeaders = []string{
 	"Content-Type",
 	"Transfer-Encoding",
 	"Upgrade",
+	"Trailer",
+	"Keep-Alive",
+	"Proxy-Connection",
 	"Accept-Encoding",
 	"Idempotency-Key",
 	"X-Idempotency-Key",

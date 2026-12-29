@@ -216,7 +216,7 @@ Write one `Name: value` pair per line. Where a setting takes a single line, such
 The server checks the headers at startup and refuses, naming the variable and the line but never the value:
 
 - a line that is not `Name: value`, a header given twice, or one with nothing after the colon (usually a shell variable that was not set);
-- the headers it manages itself: `Host`, `Content-Length`, `Connection`, `Content-Type`, `Transfer-Encoding`, `Upgrade`, `Accept-Encoding`, `Idempotency-Key`, `X-Idempotency-Key` and `X-FTL-SID`;
+- the headers it manages itself: `Host`, `Content-Length`, `Connection`, `Content-Type`, `Transfer-Encoding`, `Upgrade`, `Trailer`, `Keep-Alive`, `Proxy-Connection`, `Accept-Encoding`, `Idempotency-Key`, `X-Idempotency-Key` and `X-FTL-SID`;
 - an `Authorization` header when `PIHOLE_URL` already carries credentials, because the header would replace them.
 
 `pihole-mcp -check` lists the header names it read for each instance, without their values.

@@ -129,7 +129,7 @@ func TestLoad_CustomHeadersErrorsNameTheFileVariable(t *testing.T) {
 func TestLoad_CustomHeadersRejectsManagedHeader(t *testing.T) {
 	for _, name := range []string{
 		"Host", "Content-Length", "Connection", "Content-Type",
-		"Accept-Encoding", "Transfer-Encoding", "Upgrade", "Idempotency-Key",
+		"Accept-Encoding", "Transfer-Encoding", "Upgrade", "Trailer", "Keep-Alive", "Proxy-Connection", "Idempotency-Key",
 		"X-Idempotency-Key", "X-FTL-SID",
 	} {
 		t.Run(name, func(t *testing.T) {
