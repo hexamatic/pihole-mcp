@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -706,8 +707,8 @@ func (c *Client) parseError(statusCode int, header http.Header, path string, bod
 	var errResp errorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Key != "" {
 		apiErr.Key = errResp.Error.Key
-		apiErr.Message = errResp.Error.Message
-		apiErr.Hint = errResp.Error.Hint
+		apiErr.Message = c.redact(errResp.Error.Message)
+		apiErr.Hint = c.redact(errResp.Error.Hint)
 	} else {
 		apiErr.Key = "unknown"
 		apiErr.Message = fmt.Sprintf("HTTP %d", statusCode)
@@ -715,6 +716,43 @@ func (c *Client) parseError(statusCode int, header http.Header, path string, bod
 	}
 
 	return classifyError(apiErr)
+}
+
+// minSecretLen is the shortest credential redact hides. Anything shorter is
+// no secret worth the name, and hiding it would mangle ordinary words.
+const minSecretLen = 6
+
+// redact hides every credential this client sends in text taken from a reply:
+// the Pi-hole password, the password in PIHOLE_URL, and each custom header
+// value and the words in it, so a token after "Bearer" is caught on its own.
+// A proxy can echo what it was sent, in a reply shaped like Pi-hole's, and
+// that text reaches tool errors, -check output and logs.
+func (c *Client) redact(s string) string {
+	if s == "" {
+		return s
+	}
+	secrets := []string{c.password}
+	if u, err := url.Parse(c.baseURL); err == nil && u.User != nil {
+		if password, ok := u.User.Password(); ok {
+			secrets = append(secrets, password)
+		}
+	}
+	for _, values := range c.customHeaders {
+		for _, v := range values {
+			secrets = append(secrets, v)
+			secrets = append(secrets, strings.FieldsFunc(v, func(r rune) bool {
+				return r == ' ' || r == '\t' || r == ';' || r == ','
+			})...)
+		}
+	}
+	// Longest first, so a secret is hidden whole before a word inside it.
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	for _, secret := range secrets {
+		if len(secret) >= minSecretLen {
+			s = strings.ReplaceAll(s, secret, "xxxxx")
+		}
+	}
+	return s
 }
 
 // isSessionReply reports whether body is FTL's session object, which is how

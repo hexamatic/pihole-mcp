@@ -49,9 +49,11 @@ func (c *Client) login(ctx context.Context) error {
 		// FTL refuses a login with its session object rather than its error
 		// envelope ({"session":{"valid":false,"message":"password incorrect"}}),
 		// so the parsed error carried only "HTTP 401" and the reason was lost.
+		// A reply that is not Pi-hole's keeps "HTTP 401": its text is the
+		// proxy's, and may echo what it was sent.
 		var refused authResponse
-		if json.Unmarshal(respBody, &refused) == nil && refused.Session.Message != "" {
-			authErr.Message = refused.Session.Message
+		if !authErr.NotFromPiHole && json.Unmarshal(respBody, &refused) == nil && refused.Session.Message != "" {
+			authErr.Message = c.redact(refused.Session.Message)
 		}
 		authErr.Message = "authentication failed: " + authErr.Message
 		return authErr
@@ -66,7 +68,7 @@ func (c *Client) login(ctx context.Context) error {
 		return &AuthError{&APIError{
 			StatusCode: http.StatusUnauthorized,
 			Key:        "unauthorized",
-			Message:    "authentication failed: " + authResp.Session.Message,
+			Message:    "authentication failed: " + c.redact(authResp.Session.Message),
 			Endpoint:   "/api/auth",
 		}}
 	}

@@ -421,3 +421,41 @@ func TestClient_SignInPageAtLogin(t *testing.T) {
 		}
 	}
 }
+
+// TestClient_RedactsCredentialsInReplies: a proxy can echo what it was sent in
+// a reply shaped like Pi-hole's, and that text reaches tool errors and -check.
+// Every credential the client sends is hidden in it; a short word is not, so
+// ordinary messages are left alone.
+func TestClient_RedactsCredentialsInReplies(t *testing.T) {
+	c := New("https://svc:url-password-1@pi.example", "pihole-password-1", WithCustomHeaders(http.Header{
+		"Cf-Access-Client-Secret": {"cf-secret-value-1"},
+		"Authorization":           {"Bearer token-value-1"},
+		"X-Tenant":                {"lab"},
+	}))
+	body := `{"error":{"key":"forbidden","message":"rejected cf-secret-value-1 and Bearer token-value-1 for lab",` +
+		`"hint":"saw token-value-1, pihole-password-1 and url-password-1"}}`
+	err := c.parseError(http.StatusForbidden, http.Header{}, "/config", []byte(body))
+	for _, secret := range []string{"cf-secret-value-1", "token-value-1", "pihole-password-1", "url-password-1"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("error shows %q: %v", secret, err)
+		}
+	}
+	if !strings.Contains(err.Error(), "for lab") {
+		t.Errorf("a short value was hidden too, mangling the message: %v", err)
+	}
+}
+
+// TestClient_LoginKeepsAProxysTextOut: the session message is Pi-hole's reason
+// for refusing a login, and is only taken from a reply that is Pi-hole's.
+func TestClient_LoginKeepsAProxysTextOut(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"session":{"message":"bad token echo-me-1"}}`))
+	}))
+	defer srv.Close()
+
+	err := New(srv.URL, "test", WithRetry(0, time.Second)).Get(context.Background(), "/info/version", nil)
+	if err == nil || strings.Contains(err.Error(), "echo-me-1") {
+		t.Errorf("err = %v, want the proxy's text left out", err)
+	}
+}
