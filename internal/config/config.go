@@ -398,9 +398,16 @@ func loadInstance(prefix, name string) (InstanceConfig, error) {
 	if !ok {
 		return InstanceConfig{}, fmt.Errorf("%s_PASSWORD is required (set to empty string for no-password Pi-hole instances)", prefix)
 	}
-	headers, err := loadCustomHeaders(prefix)
+	headers, source, err := loadCustomHeaders(prefix)
 	if err != nil {
 		return InstanceConfig{}, err
+	}
+	// net/http turns credentials in the URL into an Authorization header only
+	// when the request has none, so a custom one would silently replace them on
+	// every request, the login and the logout included.
+	if u.User != nil && headers.Get("Authorization") != "" {
+		return InstanceConfig{}, fmt.Errorf("%s_URL carries credentials and %s sets Authorization, which would replace them "+
+			"on every request; keep the credentials in one place", prefix, source)
 	}
 	return InstanceConfig{Name: name, URL: rawURL, Password: pw, CustomHeaders: headers}, nil
 }
@@ -409,38 +416,47 @@ func loadInstance(prefix, name string) (InstanceConfig, error) {
 // when the inline variable is unset, into an http.Header: the single instance
 // reads "PIHOLE_CUSTOM_HEADERS" and "PIHOLE_CUSTOM_HEADERS_FILE"; a numbered
 // instance reads "PIHOLE_<n>_CUSTOM_HEADERS" and "PIHOLE_<n>_CUSTOM_HEADERS_FILE".
-// Entries are "Name: value" pairs separated by newlines, because a value may
-// itself contain semicolons or colons, as a cookie or a Basic-auth credential
-// does; only the first colon separates name from value. The _FILE variant
-// covers shells where newlines are awkward. Errors name the variable, the
-// entry and the reason, never the entry's contents, which are credentials.
-func loadCustomHeaders(prefix string) (http.Header, error) {
+// Entries are "Name: value" pairs, one per line (a line break, or the two
+// characters \n), because a value may itself contain semicolons or colons, as
+// a cookie or a Basic-auth credential does; only the first colon separates
+// name from value. Errors name the variable, the
+// line and the reason, never the line's contents, which are credentials. The
+// second result names the variable the headers came from, for later errors.
+func loadCustomHeaders(prefix string) (http.Header, string, error) {
 	inline, inlineSet := os.LookupEnv(prefix + "_CUSTOM_HEADERS")
 	path, pathSet := os.LookupEnv(prefix + "_CUSTOM_HEADERS_FILE")
 	if inlineSet && pathSet {
-		return nil, fmt.Errorf("set either %s_CUSTOM_HEADERS or %s_CUSTOM_HEADERS_FILE, not both", prefix, prefix)
+		return nil, "", fmt.Errorf("set either %s_CUSTOM_HEADERS or %s_CUSTOM_HEADERS_FILE, not both", prefix, prefix)
 	}
 	var raw, source string
 	switch {
 	case pathSet:
 		content, err := os.ReadFile(path) //nolint:gosec // G304: reading the operator-nominated header file is the point of this variable
 		if err != nil {
-			return nil, fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q could not be read: %w", prefix, path, err)
+			return nil, "", fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q could not be read: %w", prefix, path, err)
 		}
 		raw = string(content)
 		source = prefix + "_CUSTOM_HEADERS_FILE"
 		if strings.TrimSpace(raw) == "" {
-			return nil, fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q is empty; write the headers to it or unset the variable", prefix, path)
+			return nil, "", fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q is empty; write the headers to it or unset the variable", prefix, path)
 		}
 	case inlineSet:
 		raw = inline
 		source = prefix + "_CUSTOM_HEADERS"
 	default:
-		return nil, nil
+		return nil, "", nil
 	}
 
+	// The two characters \n also end a line, for the places a setting takes a
+	// single line: an MCP Registry install form, docker --env-file, systemd.
+	// Nothing a proxy reads contains a backslash (cookie values and tokens
+	// exclude it), so no real value is split by this.
+	raw = strings.ReplaceAll(raw, `\n`, "\n")
+
 	header := http.Header{}
+	firstLine := map[string]int{}
 	for i, line := range strings.Split(raw, "\n") {
+		n := i + 1
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -449,41 +465,55 @@ func loadCustomHeaders(prefix string) (http.Header, error) {
 		name = strings.TrimSpace(name)
 		value = strings.TrimSpace(value)
 		if !found || name == "" {
-			return nil, fmt.Errorf("%s entry %d is not a \"Name: value\" pair", source, i+1)
+			return nil, "", fmt.Errorf("%s line %d is not a \"Name: value\" pair", source, n)
 		}
 		if !validHeaderName(name) {
-			return nil, fmt.Errorf("%s entry %d has an invalid header name: ASCII letters, digits and !#$%%&'*+-.^_`|~ only", source, i+1)
+			return nil, "", fmt.Errorf("%s line %d has an invalid header name: ASCII letters, digits and !#$%%&'*+-.^_`|~ only", source, n)
+		}
+		if value == "" {
+			return nil, "", fmt.Errorf("%s line %d has nothing after the colon. A proxy credential is never empty, "+
+				"so this is usually a shell variable that was not set", source, n)
 		}
 		if hasControlChar(value) {
-			return nil, fmt.Errorf("%s entry %d has a control character in its value", source, i+1)
+			return nil, "", fmt.Errorf("%s line %d has a control character in its value", source, n)
 		}
 		key := http.CanonicalHeaderKey(name)
 		for _, managed := range managedHeaders {
 			if strings.EqualFold(name, managed) {
-				return nil, fmt.Errorf("%s entry %d cannot set %s; it is managed by the server", source, i+1, managed)
+				return nil, "", fmt.Errorf("%s line %d cannot set %s; it is managed by the server", source, n, managed)
 			}
 		}
+		// A repeated name would keep only the last value, so a credential on
+		// the first line would be dropped without a word.
+		if first, repeated := firstLine[key]; repeated {
+			return nil, "", fmt.Errorf("%s line %d sets %s again (it is already set on line %d); give each header once", source, n, key, first)
+		}
+		firstLine[key] = n
 		header.Set(key, value)
 	}
 	if len(header) == 0 {
-		return nil, nil
+		return nil, "", nil
 	}
-	return header, nil
+	return header, source, nil
 }
 
-// managedHeaders are refused in custom headers: the first four belong to the
-// transport or the request body, Go only decompresses a gzip reply when it
-// added Accept-Encoding itself, and the transport treats a request carrying
-// an idempotency key as safe to resend, which would silently replay a write
-// after a dropped connection. X-FTL-SID is set per request from the login
-// session.
+// managedHeaders are refused in custom headers:
+//   - Host, Content-Length, Connection, Content-Type and Transfer-Encoding
+//     belong to the transport or the request body;
+//   - Upgrade is refused by Go's HTTP/2 client before the request is sent, so
+//     every request over HTTPS to a proxy that negotiates HTTP/2 would fail;
+//   - Go only decompresses a gzip reply when it added Accept-Encoding itself;
+//   - the transport treats a request carrying an idempotency key as safe to
+//     resend, which would silently replay a write after a dropped connection;
+//   - X-FTL-SID is set per request from the login session.
 var managedHeaders = []string{
 	"Host",
 	"Content-Length",
 	"Connection",
 	"Content-Type",
-	"Accept-Encoding",
 	"Transfer-Encoding",
+	"Upgrade",
+	"Accept-Encoding",
 	"Idempotency-Key",
 	"X-Idempotency-Key",
 	"X-FTL-SID",

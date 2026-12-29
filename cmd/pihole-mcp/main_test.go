@@ -198,6 +198,30 @@ func TestRunCheckReportsUnreachableInstance(t *testing.T) {
 	}
 }
 
+// TestRunCheckNamesCustomHeaders: -check names the custom headers it read for
+// an instance, so an operator can tell the variable or file took effect, and
+// never prints their values, which are proxy credentials.
+func TestRunCheckNamesCustomHeaders(t *testing.T) {
+	address := freeAddress(t)
+	t.Setenv("PIHOLE_URL", "http://"+address)
+	t.Setenv("PIHOLE_PASSWORD", "test")
+	t.Setenv("PIHOLE_MAX_RETRIES", "0")
+	t.Setenv("PIHOLE_CUSTOM_HEADERS", "CF-Access-Client-Secret: SECRET-VALUE\nCF-Access-Client-Id: ID-VALUE")
+
+	var out strings.Builder
+	runCheck(&out)
+
+	got := out.String()
+	if !strings.Contains(got, "custom headers: Cf-Access-Client-Id, Cf-Access-Client-Secret (values not shown)") {
+		t.Errorf("-check does not name the custom headers in order:\n%s", got)
+	}
+	for _, secret := range []string{"SECRET-VALUE", "ID-VALUE"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("-check printed a custom header value %q:\n%s", secret, got)
+		}
+	}
+}
+
 // TestRunCheckReportsConfigurationError covers the earlier failure: no
 // configuration at all must be reported rather than crashing or passing.
 func TestRunCheckReportsConfigurationError(t *testing.T) {

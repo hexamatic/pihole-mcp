@@ -138,7 +138,10 @@ func (e *RedirectError) Error() string {
 	default:
 		return fmt.Sprintf("pi-hole's address redirected to %s, which is not Pi-hole's API: probably a sign-in page "+
 			"or another service in front of it. This server needs the API itself, and %s, "+
-			"so set PIHOLE_URL to an address that reaches Pi-hole without redirecting", e.Location, follow)
+			"so set PIHOLE_URL to an address that reaches Pi-hole without redirecting. If an authenticating proxy "+
+			"sent it there, give this server credentials the proxy accepts instead: user:password in PIHOLE_URL "+
+			"for HTTP Basic, or PIHOLE_CUSTOM_HEADERS for anything else, such as a Cloudflare Access service token "+
+			"(PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance)", e.Location, follow)
 	}
 }
 

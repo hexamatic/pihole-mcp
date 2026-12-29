@@ -102,8 +102,8 @@ func TestLoad_CustomHeadersMalformedEntry(t *testing.T) {
 	t.Setenv("PIHOLE_CUSTOM_HEADERS", "X-A: value\nAuthorization=Basic dXNlcjpwYXNz")
 
 	_, err := Load()
-	if err == nil || !contains(err.Error(), `entry 2 is not a "Name: value" pair`) {
-		t.Errorf("err = %v, want the malformed-entry error naming entry 2", err)
+	if err == nil || !contains(err.Error(), `line 2 is not a "Name: value" pair`) {
+		t.Errorf("err = %v, want the malformed-entry error naming line 2", err)
 	}
 	if err != nil && strings.Contains(err.Error(), "dXNlcjpwYXNz") {
 		t.Errorf("err = %v, want no entry contents in the error", err)
@@ -128,7 +128,7 @@ func TestLoad_CustomHeadersErrorsNameTheFileVariable(t *testing.T) {
 func TestLoad_CustomHeadersRejectsManagedHeader(t *testing.T) {
 	for _, name := range []string{
 		"Host", "Content-Length", "Connection", "Content-Type",
-		"Accept-Encoding", "Transfer-Encoding", "Idempotency-Key",
+		"Accept-Encoding", "Transfer-Encoding", "Upgrade", "Idempotency-Key",
 		"X-Idempotency-Key", "X-FTL-SID",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -181,6 +181,143 @@ func TestLoad_MultiInstanceCustomHeadersPerInstance(t *testing.T) {
 	}
 	if cfg.Instances[1].CustomHeaders != nil {
 		t.Errorf("instance 2 headers = %v, want nil", cfg.Instances[1].CustomHeaders)
+	}
+}
+
+// TestLoad_CustomHeadersRejectsRepeatedName: http.Header.Set keeps only the
+// last value, so a header given twice used to drop the first one silently,
+// credential and all. Names compare case-insensitively, as HTTP does.
+func TestLoad_CustomHeadersRejectsRepeatedName(t *testing.T) {
+	t.Setenv("PIHOLE_URL", "http://localhost:8081")
+	t.Setenv("PIHOLE_PASSWORD", "test")
+	t.Setenv("PIHOLE_CUSTOM_HEADERS", "Cookie: gateway_session=SECRET-ONE\n\ncookie: device=SECRET-TWO")
+
+	_, err := Load()
+	if err == nil || !contains(err.Error(), "line 3 sets Cookie again (it is already set on line 1)") {
+		t.Fatalf("err = %v, want the repeated-header error naming both lines", err)
+	}
+	if strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("err = %v, want no header value in the error", err)
+	}
+}
+
+// TestLoad_CustomHeadersRejectsEmptyValue: an unset shell variable in
+// "CF-Access-Client-Secret: $SECRET" leaves the value empty, which used to load
+// and be sent, so the proxy refused every request with nothing at startup to
+// say why.
+func TestLoad_CustomHeadersRejectsEmptyValue(t *testing.T) {
+	t.Setenv("PIHOLE_URL", "http://localhost:8081")
+	t.Setenv("PIHOLE_PASSWORD", "test")
+	t.Setenv("PIHOLE_CUSTOM_HEADERS", "CF-Access-Client-Id: client-id\nCF-Access-Client-Secret: ")
+
+	if _, err := Load(); err == nil || !contains(err.Error(), "PIHOLE_CUSTOM_HEADERS line 2 has nothing after the colon") {
+		t.Errorf("err = %v, want the empty-value error naming line 2", err)
+	}
+}
+
+// TestLoad_CustomAuthorizationConflictsWithURLCredentials: net/http builds
+// Authorization from the URL's credentials only when the request has none, so
+// a custom Authorization header used to replace them without a word.
+func TestLoad_CustomAuthorizationConflictsWithURLCredentials(t *testing.T) {
+	for _, tc := range []struct{ name, url, headers string }{
+		{"user and password", "https://svc:URL-SECRET@pihole.example.com", "Authorization: Bearer HEADER-SECRET"},
+		{"user only", "https://svc@pihole.example.com", "authorization: Bearer HEADER-SECRET"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PIHOLE_URL", tc.url)
+			t.Setenv("PIHOLE_PASSWORD", "test")
+			t.Setenv("PIHOLE_CUSTOM_HEADERS", tc.headers)
+
+			_, err := Load()
+			if err == nil || !contains(err.Error(), "PIHOLE_URL carries credentials and PIHOLE_CUSTOM_HEADERS sets Authorization") {
+				t.Fatalf("err = %v, want the URL-credentials conflict error", err)
+			}
+			if strings.Contains(err.Error(), "SECRET") {
+				t.Errorf("err = %v, want no credential in the error", err)
+			}
+		})
+	}
+}
+
+// TestLoad_URLCredentialsWithOtherCustomHeaders: only Authorization clashes
+// with credentials in the URL; any other header may sit beside them.
+func TestLoad_URLCredentialsWithOtherCustomHeaders(t *testing.T) {
+	t.Setenv("PIHOLE_URL", "https://svc:app-password@pihole.example.com")
+	t.Setenv("PIHOLE_PASSWORD", "test")
+	t.Setenv("PIHOLE_CUSTOM_HEADERS", "X-Tenant: homelab")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := cfg.Instances[0].CustomHeaders.Get("X-Tenant"); got != "homelab" {
+		t.Errorf("X-Tenant = %q, want homelab", got)
+	}
+}
+
+// TestLoad_CustomHeadersFileConflictNamesTheFile: the conflict with URL
+// credentials names the variable the Authorization header came from.
+func TestLoad_CustomHeadersFileConflictNamesTheFile(t *testing.T) {
+	clearSingleInstanceEnv(t)
+	t.Setenv("PIHOLE_1_URL", "https://svc:pw@pihole.example.com")
+	t.Setenv("PIHOLE_1_PASSWORD", "test")
+	path := filepath.Join(t.TempDir(), "headers.txt")
+	if err := os.WriteFile(path, []byte("Authorization: Bearer x\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PIHOLE_1_CUSTOM_HEADERS_FILE", path)
+
+	if _, err := Load(); err == nil || !contains(err.Error(), "PIHOLE_1_URL carries credentials and PIHOLE_1_CUSTOM_HEADERS_FILE sets Authorization") {
+		t.Errorf("err = %v, want the conflict error naming PIHOLE_1_CUSTOM_HEADERS_FILE", err)
+	}
+}
+
+// TestLoad_CustomHeadersFileWithCRLF: a header file saved on Windows ends its
+// lines with CRLF; the CR must not reach the value or trip the control
+// character check.
+func TestLoad_CustomHeadersFileWithCRLF(t *testing.T) {
+	t.Setenv("PIHOLE_URL", "http://localhost:8081")
+	t.Setenv("PIHOLE_PASSWORD", "test")
+	path := filepath.Join(t.TempDir(), "headers.txt")
+	if err := os.WriteFile(path, []byte("CF-Access-Client-Id: id\r\nCF-Access-Client-Secret: secret\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PIHOLE_CUSTOM_HEADERS_FILE", path)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := cfg.Instances[0].CustomHeaders.Get("CF-Access-Client-Secret"); got != "secret" {
+		t.Errorf("CF-Access-Client-Secret = %q, want secret with no trailing CR", got)
+	}
+}
+
+// TestLoad_CustomHeadersLiteralBackslashN: where a setting takes one line (an
+// MCP Registry install form, docker --env-file), the two characters \n end a
+// line, so the two Cloudflare Access headers fit in a single value. A real
+// line break works beside it.
+func TestLoad_CustomHeadersLiteralBackslashN(t *testing.T) {
+	t.Setenv("PIHOLE_URL", "http://localhost:8081")
+	t.Setenv("PIHOLE_PASSWORD", "test")
+	t.Setenv("PIHOLE_CUSTOM_HEADERS", `CF-Access-Client-Id: client-id\nCF-Access-Client-Secret: secret-value`+"\nX-Tenant: homelab")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	h := cfg.Instances[0].CustomHeaders
+	for name, want := range map[string]string{
+		"CF-Access-Client-Id":     "client-id",
+		"CF-Access-Client-Secret": "secret-value",
+		"X-Tenant":                "homelab",
+	} {
+		if got := h.Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if len(h) != 3 {
+		t.Errorf("headers = %v, want exactly three", h)
 	}
 }
 

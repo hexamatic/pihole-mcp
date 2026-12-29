@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -128,6 +129,21 @@ func scopeSummary(cfg *config.Config, registry *pihole.Registry) string {
 		cfg.ReadOnly, selection, exposed, total)
 }
 
+// customHeadersNote is the -check line naming an instance's custom headers, so
+// an operator can see the variable or file was read, or "" when it sets none.
+// It names the headers and never prints a value: they are proxy credentials.
+func customHeadersNote(ic config.InstanceConfig) string {
+	if len(ic.CustomHeaders) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(ic.CustomHeaders))
+	for name := range ic.CustomHeaders {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return "      custom headers: " + strings.Join(names, ", ") + " (values not shown)\n"
+}
+
 func runCheck(out io.Writer) bool {
 	say := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format, a...) }
 	say("pihole-mcp %s\n\n", piholeserver.Version)
@@ -149,9 +165,10 @@ func runCheck(out io.Writer) bool {
 
 	ok := true
 	for _, ic := range cfg.Instances {
+		headers := customHeadersNote(ic)
 		client, err := registry.Get(ic.Name)
 		if err != nil {
-			say("FAIL  %s (%s)\n      %v\n", ic.Name, config.RedactURL(ic.URL), err)
+			say("FAIL  %s (%s)\n      %v\n%s", ic.Name, config.RedactURL(ic.URL), err, headers)
 			ok = false
 			continue
 		}
@@ -162,6 +179,7 @@ func runCheck(out io.Writer) bool {
 			if hint := tools.TransportHint(err); hint != "" {
 				say("      %s\n", hint)
 			}
+			say("%s", headers)
 			ok = false
 			continue
 		}
@@ -174,7 +192,7 @@ func runCheck(out io.Writer) bool {
 		if ftl == "" {
 			ftl = "unknown"
 		}
-		say("PASS  %s (%s)  core %s, FTL %s\n", ic.Name, config.RedactURL(ic.URL), core, ftl)
+		say("PASS  %s (%s)  core %s, FTL %s\n%s", ic.Name, config.RedactURL(ic.URL), core, ftl, headers)
 		// A warning, not a failure: the server works, but the Pi-hole it
 		// manages has published vulnerabilities its owner may not know of.
 		if warning := pihole.AdvisoryWarning(ftl); warning != "" {
