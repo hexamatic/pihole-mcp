@@ -363,6 +363,8 @@ func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 		// cover, so its credentials would be printed.
 		{"malformed with credentials", "http:user:hunter2@pi.lan/api/auth", []string{"could not be read"}},
 		{"not http", "mailto:admin@pi.lan", []string{"could not be read"}},
+		{"https on another port", "https://pi.lan:8443/api/auth",
+			[]string{"on another host or port", "set PIHOLE_URL to https://pi.lan:8443,", "check first"}},
 		{"another port on the same host", "http://pi.lan:8080/api/auth",
 			[]string{"on another host or port", "set PIHOLE_URL to http://pi.lan:8080,", "check first"}},
 		{"sign-in page", "https://sso.lan/login?rd=pi.lan",

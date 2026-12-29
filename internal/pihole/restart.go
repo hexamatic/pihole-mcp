@@ -203,10 +203,11 @@ func (c *Client) ftlUptime(ctx context.Context) (time.Duration, error) {
 	err = c.doRequest(ctx, http.MethodGet, "/info/ftl", sid, nil, &info)
 	var authErr *AuthError
 	if errors.As(err, &authErr) {
-		// A restarted FTL may not have kept this session.
-		err = c.reauthAndReplay(ctx, sid, err, func(sid string) error {
-			return c.doRequest(ctx, http.MethodGet, "/info/ftl", sid, nil, &info)
-		})
+		// A restarted FTL has not kept this session, and the login this
+		// needs is not capped: the restart ended every session before it.
+		if sid, err = c.handleAuthRetry(ctx, sid, err, false); err == nil {
+			err = c.doRequest(ctx, http.MethodGet, "/info/ftl", sid, nil, &info)
+		}
 	}
 	if err != nil {
 		return 0, err

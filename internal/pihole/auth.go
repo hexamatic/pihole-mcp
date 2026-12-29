@@ -78,6 +78,7 @@ func (c *Client) login(ctx context.Context) error {
 	// In this case we store an empty SID — the client will still work
 	// because Pi-hole won't require auth on subsequent requests.
 	c.sid = authResp.Session.SID
+	c.sidIssued = time.Now()
 	return nil
 }
 
@@ -120,7 +121,7 @@ const (
 // reauthAndReplay recovers from cause, a 401 on sid: it logs in again (see
 // handleAuthRetry) and calls replay with the session that results.
 func (c *Client) reauthAndReplay(ctx context.Context, sid string, cause error, replay func(sid string) error) error {
-	newSID, err := c.handleAuthRetry(ctx, sid, cause)
+	newSID, err := c.handleAuthRetry(ctx, sid, cause, true)
 	if err != nil {
 		return err
 	}
@@ -144,10 +145,14 @@ func (c *Client) reauthAndReplay(ctx context.Context, sid string, cause error, r
 // refusal returned instead, so a proxy that refuses requests and logouts alike
 // cannot take Pi-hole's seats one login at a time. A record lasts until
 // abandonedWindow has passed or this server sees FTL restart, which ends
-// every session: behind a proxy that rewrites error pages, each restart makes
-// one record, and a run of configuration changes would otherwise reach the
-// limit with no seat taken.
-func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error) (string, error) {
+// every session issued before it: behind a proxy that rewrites error pages,
+// each restart makes one record, and a run of configuration changes would
+// otherwise reach the limit with no seat taken.
+//
+// capped is false only for the probe that waits out a restart this server
+// asked for. Every session from before the restart is gone by then, so the
+// old one is neither recorded nor allowed to stop the login the probe needs.
+func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error, capped bool) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -168,7 +173,7 @@ func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if !ended && !c.reserveAbandoned(time.Now()) {
+		if !ended && capped && !c.reserveAbandoned(c.sidIssued, time.Now()) {
 			return "", cause
 		}
 	}
@@ -181,22 +186,28 @@ func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error
 	return c.sid, nil
 }
 
-// reserveAbandoned records a session about to be left live on Pi-hole, and
-// reports false, recording nothing, when abandonedLimit records already fall
-// within abandonedWindow of now. Caller holds c.mu.
-func (c *Client) reserveAbandoned(now time.Time) bool {
-	c.abandoned = slices.DeleteFunc(c.abandoned, func(at time.Time) bool { return now.Sub(at) >= abandonedWindow })
+// abandonedSession records a session left live on Pi-hole: when it was
+// issued, which says whether a restart ended it, and when it was abandoned,
+// which says when it times out.
+type abandonedSession struct{ issued, at time.Time }
+
+// reserveAbandoned records a session issued at issued that is about to be
+// left live on Pi-hole, and reports false, recording nothing, when
+// abandonedLimit records already fall within abandonedWindow of now. Caller
+// holds c.mu.
+func (c *Client) reserveAbandoned(issued, now time.Time) bool {
+	c.abandoned = slices.DeleteFunc(c.abandoned, func(s abandonedSession) bool { return now.Sub(s.at) >= abandonedWindow })
 	if len(c.abandoned) >= abandonedLimit {
 		return false
 	}
-	c.abandoned = append(c.abandoned, now)
+	c.abandoned = append(c.abandoned, abandonedSession{issued: issued, at: now})
 	return true
 }
 
-// forgetAbandonedBefore drops the records of sessions abandoned before t, the
+// forgetAbandonedBefore drops the records of sessions issued before t, the
 // earliest the running FTL can have started: a restart ended them all.
 func (c *Client) forgetAbandonedBefore(t time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.abandoned = slices.DeleteFunc(c.abandoned, func(at time.Time) bool { return at.Before(t) })
+	c.abandoned = slices.DeleteFunc(c.abandoned, func(s abandonedSession) bool { return s.issued.Before(t) })
 }

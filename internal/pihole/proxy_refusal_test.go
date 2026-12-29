@@ -321,15 +321,18 @@ func TestClient_ErrorPageProxyRecoversOnceFTLRestarts(t *testing.T) {
 	if err := c.Get(context.Background(), "/info/version", nil); err == nil {
 		t.Fatal("the limit did not stop a replacement login")
 	}
-	// The server sees the restart, as it does after a change that restarts FTL.
-	mu.Lock()
-	started = time.Now()
-	mu.Unlock()
-	c.mu.Lock()
-	c.sid = ""
-	c.mu.Unlock()
+	// A change restarts FTL, and the server waits it out with the stale
+	// session still in place: the probe must get past the limit to log in.
+	restart()
 	if err := c.AwaitRestart(context.Background(), sent); err != nil {
-		t.Fatalf("AwaitRestart: %v", err)
+		t.Fatalf("AwaitRestart: %v, want the probe's login let through", err)
+	}
+	// The restart ended every session the records stood for.
+	c.mu.RLock()
+	left := len(c.abandoned)
+	c.mu.RUnlock()
+	if left != 0 {
+		t.Errorf("%d records left after the restart, want none", left)
 	}
 	restart()
 	if err := c.Get(context.Background(), "/info/version", nil); err != nil {
@@ -343,27 +346,32 @@ func TestReserveAbandoned(t *testing.T) {
 	c := New("http://pi.hole", "test")
 	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	for i := range abandonedLimit {
-		if !c.reserveAbandoned(t0) {
+		if !c.reserveAbandoned(t0, t0) {
 			t.Fatalf("reservation %d refused below the limit", i+1)
 		}
 	}
-	if c.reserveAbandoned(t0.Add(abandonedWindow - time.Second)) {
+	if c.reserveAbandoned(t0, t0.Add(abandonedWindow-time.Second)) {
 		t.Error("a reservation past the limit was granted inside the window")
 	}
-	if !c.reserveAbandoned(t0.Add(abandonedWindow)) {
+	if !c.reserveAbandoned(t0, t0.Add(abandonedWindow)) {
 		t.Error("a reservation was refused after the window had passed")
 	}
 }
 
-// TestForgetAbandonedBefore: a restart ends the sessions from before it, and
-// only those.
+// TestForgetAbandonedBefore: a restart ends the sessions issued before it,
+// however late they were abandoned, and only those.
 func TestForgetAbandonedBefore(t *testing.T) {
 	c := New("http://pi.hole", "test")
 	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
-	c.abandoned = []time.Time{t0, t0.Add(time.Minute), t0.Add(2 * time.Minute)}
-	c.forgetAbandonedBefore(t0.Add(90 * time.Second))
-	if len(c.abandoned) != 1 || !c.abandoned[0].Equal(t0.Add(2*time.Minute)) {
-		t.Errorf("abandoned = %v, want only the one after the restart", c.abandoned)
+	restart := t0.Add(90 * time.Second)
+	c.abandoned = []abandonedSession{
+		{issued: t0, at: t0.Add(5 * time.Minute)}, // abandoned after the restart, which had ended it
+		{issued: t0.Add(time.Minute), at: t0.Add(time.Minute)},
+		{issued: t0.Add(2 * time.Minute), at: t0.Add(3 * time.Minute)},
+	}
+	c.forgetAbandonedBefore(restart)
+	if len(c.abandoned) != 1 || !c.abandoned[0].issued.Equal(t0.Add(2*time.Minute)) {
+		t.Errorf("abandoned = %v, want only the session issued after the restart", c.abandoned)
 	}
 }
 
@@ -397,7 +405,7 @@ func TestHandleAuthRetry_EndedContextKeepsTheSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	cause := &AuthError{&APIError{StatusCode: http.StatusUnauthorized, NotFromPiHole: true}}
-	if _, err := c.handleAuthRetry(ctx, "sid-1", cause); !errors.Is(err, context.Canceled) {
+	if _, err := c.handleAuthRetry(ctx, "sid-1", cause, true); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 	if c.sid != "sid-1" {
@@ -425,6 +433,13 @@ func TestClient_NotPiHolesReplyIsNotSuccess(t *testing.T) {
 			reply: func(w http.ResponseWriter) {
 				w.Header().Set("Content-Type", "text/html; charset")
 				_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
+			},
+			check: func(err error) bool { var e *WebPageError; return errors.As(err, &e) },
+		},
+		"empty 200 labelled HTML": {
+			reply: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/html")
+				w.Header().Set("Content-Length", "0")
 			},
 			check: func(err error) bool { var e *WebPageError; return errors.As(err, &e) },
 		},
@@ -507,6 +522,35 @@ func TestClient_RedactsCredentialsInReplies(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "for la") {
 		t.Errorf("a two-letter value was hidden too, mangling the message: %v", err)
+	}
+}
+
+// TestClient_RedactsTheBasicTokenForAUsernameAlone: Go sends HTTP Basic for
+// a URL with a username and no password, and the token it builds is a
+// credential like any other.
+func TestClient_RedactsTheBasicTokenForAUsernameAlone(t *testing.T) {
+	c := New("https://svc-account@pi.example", "pihole-password-1")
+	basic := base64.StdEncoding.EncodeToString([]byte("svc-account:"))
+	err := c.parseError(http.StatusForbidden, http.Header{}, "/config",
+		[]byte(`{"error":{"key":"forbidden","message":"bad Basic `+basic+`"}}`), "")
+	if strings.Contains(err.Error(), basic) {
+		t.Errorf("error shows the Basic token: %v", err)
+	}
+}
+
+// TestClient_ShortPasswordWithholdsTheText: a password too short to hide in
+// place takes the text it appears in with it.
+func TestClient_ShortPasswordWithholdsTheText(t *testing.T) {
+	c := New("https://pi.example", "pw")
+	err := c.parseError(http.StatusForbidden, http.Header{}, "/config",
+		[]byte(`{"error":{"key":"forbidden","message":"you sent pw"}}`), "")
+	if strings.Contains(err.Error(), "you sent") || !strings.Contains(err.Error(), "withheld") {
+		t.Errorf("err = %v, want the text withheld", err)
+	}
+	err = c.parseError(http.StatusForbidden, http.Header{}, "/config",
+		[]byte(`{"error":{"key":"forbidden","message":"Unable to change configuration"}}`), "")
+	if !strings.Contains(err.Error(), "Unable to change configuration") {
+		t.Errorf("err = %v, want text without the password kept", err)
 	}
 }
 

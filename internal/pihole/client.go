@@ -39,9 +39,11 @@ type Client struct {
 	locks keyedMutex
 	mu    sync.RWMutex
 	sid   string
-	// abandoned records when each session left live on Pi-hole after an
-	// unconfirmed logout was abandoned (see reserveAbandoned). Guarded by mu.
-	abandoned []time.Time
+	// sidIssued is when sid was issued. Guarded by mu.
+	sidIssued time.Time
+	// abandoned records the sessions left live on Pi-hole after an
+	// unconfirmed logout (see reserveAbandoned). Guarded by mu.
+	abandoned []abandonedSession
 }
 
 // Option configures the Pi-hole client.
@@ -183,11 +185,12 @@ func (e *WebPageError) Error() string {
 		"or, if an authenticating proxy served the page, %s", e.Status, proxyCredentialsAdvice)
 }
 
-// isWebPage reports whether a reply is an HTML page. A page needs a body:
-// FTL labels every empty reply text/html, the 204 for a deletion and for a
-// logout included (FTL v6.9.1), so a reply with none is never a page.
+// isWebPage reports whether a reply is labelled as an HTML page. FTL labels
+// its 204, for a deletion or a logout, text/html (FTL v6.9.1), so a 204 is
+// never one. Any other success labelled HTML is, even an empty one: FTL
+// answers every other request with JSON, a stream or a file.
 func isWebPage(resp *http.Response) bool {
-	if resp.StatusCode == http.StatusNoContent || resp.ContentLength == 0 {
+	if resp.StatusCode == http.StatusNoContent {
 		return false
 	}
 	contentType := resp.Header.Get("Content-Type")
@@ -235,9 +238,11 @@ func newRedirectError(from *url.URL, loc, apiRoot string) *RedirectError {
 		base.Path, base.RawPath = to.Path[:i], ""
 		e.Base = base.String()
 		sameHost := strings.EqualFold(from.Hostname(), to.Hostname())
-		e.Upgrade = from.Scheme == "http" && to.Scheme == "https" && sameHost
+		// Only the plain move to https on its usual port is an upgrade: another
+		// port may be another service on the same host.
+		e.Upgrade = from.Scheme == "http" && to.Scheme == "https" && sameHost && effectivePort(to) == "443"
 		e.Downgrade = from.Scheme == "https" && to.Scheme == "http"
-		e.OtherOrigin = !sameHost || (from.Scheme == to.Scheme && effectivePort(from) != effectivePort(to))
+		e.OtherOrigin = !sameHost || (!e.Upgrade && effectivePort(from) != effectivePort(to))
 	}
 	return e
 }
@@ -753,9 +758,10 @@ func (c *Client) parseError(statusCode int, header http.Header, path string, bod
 	return classifyError(apiErr)
 }
 
-// minSecretLen is the shortest credential redact hides. Two characters
-// cannot be told apart from the words around them, and hiding them would
-// leave the message unreadable.
+// minSecretLen is the shortest credential redact hides in place. Two
+// characters cannot be told apart from the words around them: a shorter
+// password withholds the whole text instead, and a shorter custom header
+// value, which is no credential, is left alone.
 const minSecretLen = 3
 
 // redact hides every credential this client sends in text taken from a reply:
@@ -768,13 +774,22 @@ func (c *Client) redact(s string, sids ...string) string {
 	if s == "" {
 		return s
 	}
-	secrets := append([]string{c.password}, sids...)
+	passwords := []string{c.password}
+	secrets := slices.Clone(sids)
 	if u, err := url.Parse(c.baseURL); err == nil && u.User != nil {
-		if password, ok := u.User.Password(); ok {
-			secrets = append(secrets, password,
-				base64.StdEncoding.EncodeToString([]byte(u.User.Username()+":"+password)))
+		// Go sends HTTP Basic for a username alone too, with an empty password.
+		password, _ := u.User.Password()
+		passwords = append(passwords, password)
+		secrets = append(secrets, base64.StdEncoding.EncodeToString([]byte(u.User.Username()+":"+password)))
+	}
+	for _, password := range passwords {
+		// A password too short to hide without hiding the words around it
+		// takes the whole text with it, wherever it appears.
+		if password != "" && len(password) < minSecretLen && strings.Contains(s, password) {
+			return "(text withheld, as it may hold a credential)"
 		}
 	}
+	secrets = append(secrets, passwords...)
 	for _, values := range c.customHeaders {
 		for _, v := range values {
 			secrets = append(secrets, v)
