@@ -27,7 +27,7 @@ Two things also change for anyone already behind a proxy. A refusal from the pro
 
 ### Fixed
 
-- **A proxy refusing a request no longer leaves a Pi-hole session behind.** On a 401 the server logs in again, and the old session was left to time out. When the 401 came from a proxy rather than Pi-hole, that session was still live and held one of Pi-hole's API seats (`webserver.api.max_sessions`, 16 by default) for 30 minutes, so a proxy that refused now and then could fill the pool and lock out the web interface. The old session is now logged out first.
+- **A proxy refusing a request no longer leaves a Pi-hole session behind.** On a 401 the server logs in again, and the old session was left to time out. When the 401 came from a proxy rather than Pi-hole, that session was still live and held one of Pi-hole's API seats (`webserver.api.max_sessions`, 16 by default) for 30 minutes, so a proxy that refused now and then could fill the pool and lock out the web interface. The old session is now logged out first. If the proxy refuses the logout as well, no more than four sessions are left behind in any 30 minutes; after that the server keeps its session and reports the refusal rather than logging in again.
 
 ## [v0.11.0] - 2026-12-21
 

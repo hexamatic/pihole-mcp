@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
 // login performs POST /api/auth to obtain a session ID.
@@ -102,39 +103,109 @@ func (c *Client) ensureAuth(ctx context.Context) (string, error) {
 	return c.sid, nil
 }
 
-// handleAuthRetry re-authenticates after cause, a 401 response.
-// Uses compare-and-swap to avoid thundering herd: if another goroutine
-// already refreshed, we use the new SID without re-authenticating.
+// abandonedLimit and abandonedWindow bound the sessions this server leaves
+// live on Pi-hole: each one refused by a proxy, which then refused its logout
+// too, and replaced by a fresh login. Pi-hole frees a seat only when a session
+// times out (webserver.session.timeout, 30 minutes by default) and keeps 16 by
+// default (webserver.api.max_sessions), so at the defaults no more than 4 of
+// them are ever this server's leftovers.
+const (
+	abandonedLimit  = 4
+	abandonedWindow = 30 * time.Minute
+)
+
+// reauthAndReplay recovers from cause, a 401 on sid: it logs in again (see
+// handleAuthRetry) and calls replay with the session that results.
+//
+// A session left live because its logout was refused counts against
+// abandonedLimit until the replay succeeds. Then Pi-hole was reachable all
+// along and the old session most likely expired, which is how a routine
+// expiry or an FTL restart looks behind a proxy that puts its own page in
+// place of every error, and the count is taken back.
+func (c *Client) reauthAndReplay(ctx context.Context, sid string, cause error, replay func(sid string) error) error {
+	newSID, abandoned, err := c.handleAuthRetry(ctx, sid, cause)
+	if err != nil {
+		return err
+	}
+	err = replay(newSID)
+	if err == nil && abandoned != 0 {
+		c.mu.Lock()
+		delete(c.abandoned, abandoned)
+		c.mu.Unlock()
+	}
+	return err
+}
+
+// handleAuthRetry re-authenticates after cause, a 401 response, and returns
+// the new session. Uses compare-and-swap to avoid thundering herd: if another
+// goroutine already refreshed, we use the new SID without re-authenticating.
 //
 // A 401 from Pi-hole means the session is already gone there. A 401 that did
 // not come from Pi-hole is a proxy in front of it refusing the request, and
 // the session may still be live, holding one of webserver.api.max_sessions
 // seats until it times out. It is logged out first, so a proxy that refuses
-// now and then does not fill the pool with abandoned sessions and lock out the
-// web interface. The login still follows: a proxy that rewrites the body of
-// Pi-hole's own 401 looks the same, and the session it hides must be replaced.
-// So when the proxy refuses the logout too, the old session is left to time
-// out, as every refused session was before. Keeping it instead, until a
-// logout is confirmed, would leave a server behind such a proxy holding a
-// session Pi-hole had already expired, refused on every call until restarted.
-func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error) (string, error) {
+// now and then does not fill the pool and lock out the web interface.
+//
+// When Pi-hole does not confirm the logout, the login still follows, because
+// a proxy that rewrites the body of Pi-hole's own 401 looks the same and the
+// session it hides must be replaced. The old session is then recorded as
+// abandoned, and the second value is the record's key. Once abandonedLimit
+// are recorded, the session is kept and the refusal returned instead, so a
+// proxy that refuses requests and logouts alike cannot take Pi-hole's seats
+// one login at a time.
+func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error) (string, uint64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	// Another goroutine already refreshed.
 	if c.sid != oldSID {
-		return c.sid, nil
+		return c.sid, 0, nil
 	}
 
+	// A request whose context has ended cannot log in again, and clearing
+	// the session here would lose track of one that may still be live.
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
+
+	var abandoned uint64
 	var authErr *AuthError
 	if oldSID != "" && errors.As(cause, &authErr) && authErr.NotFromPiHole {
-		_ = c.logout(ctx, oldSID)
+		ended, _ := c.logout(ctx, oldSID)
+		if err := ctx.Err(); err != nil {
+			return "", 0, err
+		}
+		if !ended {
+			if abandoned = c.reserveAbandoned(time.Now()); abandoned == 0 {
+				return "", 0, cause
+			}
+		}
 	}
 
 	// Clear stale SID and re-authenticate.
 	c.sid = ""
 	if err := c.login(ctx); err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return c.sid, nil
+	return c.sid, abandoned, nil
+}
+
+// reserveAbandoned records a session about to be left live on Pi-hole and
+// returns the record's key, or 0 when abandonedLimit records already fall
+// within abandonedWindow of now. Caller holds c.mu.
+func (c *Client) reserveAbandoned(now time.Time) uint64 {
+	for key, at := range c.abandoned {
+		if now.Sub(at) >= abandonedWindow {
+			delete(c.abandoned, key)
+		}
+	}
+	if len(c.abandoned) >= abandonedLimit {
+		return 0
+	}
+	if c.abandoned == nil {
+		c.abandoned = map[uint64]time.Time{}
+	}
+	c.abandonedSeq++
+	c.abandoned[c.abandonedSeq] = now
+	return c.abandonedSeq
 }

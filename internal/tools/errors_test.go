@@ -42,12 +42,13 @@ func TestToolError_ProxyRefusal(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			text := mustText(t, toolError("get stats", err))
-			for _, want := range []string{"not in Pi-hole's API format", "user:password in PIHOLE_URL", "PIHOLE_CUSTOM_HEADERS", "replaces error pages"} {
+			for _, want := range []string{"not in Pi-hole's API format", "user:password in PIHOLE_URL", "PIHOLE_CUSTOM_HEADERS",
+				"replaces error pages", "PIHOLE_<n>_PASSWORD"} {
 				if !strings.Contains(text, want) {
 					t.Errorf("message lacks %q: %s", want, text)
 				}
 			}
-			if strings.Contains(text, "Check PIHOLE_PASSWORD or use an application password") {
+			if strings.Contains(text, "Check PIHOLE_PASSWORD") {
 				t.Errorf("message leads with Pi-hole's password advice for a reply Pi-hole did not send: %s", text)
 			}
 		})

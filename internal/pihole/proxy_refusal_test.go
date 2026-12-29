@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestParseError_NotFromPiHole: a reply with neither FTL's error envelope nor
@@ -227,5 +229,124 @@ func TestClient_LoginRefusedByProxy(t *testing.T) {
 	}
 	if !authErr.NotFromPiHole {
 		t.Error("NotFromPiHole = false for a plain-text 401 on /api/auth")
+	}
+}
+
+// TestClient_BlockedLogoutBoundsAbandonedSessions: a proxy that lets the login
+// through but refuses the request and the logout alike would have the server
+// open a session on every call and leave each one live. After abandonedLimit
+// of them the server keeps its session and returns the refusal instead.
+func TestClient_BlockedLogoutBoundsAbandonedSessions(t *testing.T) {
+	var mu sync.Mutex
+	logins := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth":
+			mu.Lock()
+			logins++
+			n := logins
+			mu.Unlock()
+			writeJSON(w, authResponse{Session: sessionInfo{Valid: true, SID: fmt.Sprintf("sid-%d", n)}})
+		case r.Method == http.MethodDelete:
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("Forbidden\n"))
+		default:
+			proxyRefusal(w)
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "test", WithHTTPClient(srv.Client()))
+
+	for range 10 {
+		err := c.Get(context.Background(), "/info/version", nil)
+		var authErr *AuthError
+		if !errors.As(err, &authErr) || !authErr.NotFromPiHole {
+			t.Fatalf("err = %v, want the proxy's refusal", err)
+		}
+	}
+	if want := 1 + abandonedLimit; logins != want {
+		t.Errorf("logins = %d, want %d: the first and one for each session it may abandon", logins, want)
+	}
+}
+
+// TestClient_ErrorPageProxyRecoversFromEveryExpiry: behind a proxy that puts
+// its own page in place of every error, Pi-hole's 401 for an expired session,
+// and for the logout of one, look like the proxy's. The replay on the new
+// session succeeds each time, which takes the abandoned count back, so the
+// server never stops recovering, however many FTL restarts there are.
+func TestClient_ErrorPageProxyRecoversFromEveryExpiry(t *testing.T) {
+	var mu sync.Mutex
+	logins := 0
+	live := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth":
+			logins++
+			live = fmt.Sprintf("sid-%d", logins)
+			writeJSON(w, authResponse{Session: sessionInfo{Valid: true, SID: live}})
+		case r.Header.Get("X-FTL-SID") != live:
+			// Pi-hole's 401, with the proxy's page in place of its body.
+			proxyRefusal(w)
+		default:
+			writeJSON(w, map[string]any{})
+			// FTL restarts after every request, ending every session.
+			live = ""
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "test", WithHTTPClient(srv.Client()))
+
+	for i := range 3 * abandonedLimit {
+		if err := c.Get(context.Background(), "/info/version", nil); err != nil {
+			t.Fatalf("call %d: %v", i+1, err)
+		}
+	}
+}
+
+// TestReserveAbandoned: a record falls out of the count once abandonedWindow
+// has passed, when Pi-hole would have timed the session out at its default.
+func TestReserveAbandoned(t *testing.T) {
+	c := New("http://pi.hole", "test")
+	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	for i := range abandonedLimit {
+		if c.reserveAbandoned(t0) == 0 {
+			t.Fatalf("reservation %d refused below the limit", i+1)
+		}
+	}
+	if c.reserveAbandoned(t0.Add(abandonedWindow-time.Second)) != 0 {
+		t.Error("a reservation past the limit was granted inside the window")
+	}
+	if c.reserveAbandoned(t0.Add(abandonedWindow)) == 0 {
+		t.Error("a reservation was refused after the window had passed")
+	}
+}
+
+// TestHandleAuthRetry_EndedContextKeepsTheSession: a request whose context has
+// ended can neither log out nor log in, and must not drop a session that may
+// still be live.
+func TestHandleAuthRetry_EndedContextKeepsTheSession(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		writeJSON(w, map[string]any{})
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "test", WithHTTPClient(srv.Client()))
+	c.sid = "sid-1"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cause := &AuthError{&APIError{StatusCode: http.StatusUnauthorized, NotFromPiHole: true}}
+	if _, _, err := c.handleAuthRetry(ctx, "sid-1", cause); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if c.sid != "sid-1" {
+		t.Errorf("sid = %q, want sid-1 kept", c.sid)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("%d requests sent on an ended context", n)
 	}
 }

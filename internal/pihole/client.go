@@ -36,6 +36,10 @@ type Client struct {
 	locks keyedMutex
 	mu    sync.RWMutex
 	sid   string
+	// abandoned records the sessions left live on Pi-hole after a refused
+	// logout, by key, with when (see reserveAbandoned). Guarded by mu.
+	abandoned    map[uint64]time.Time
+	abandonedSeq uint64
 }
 
 // Option configures the Pi-hole client.
@@ -294,12 +298,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, result any) 
 			return err
 		}
 
-		newSID, retryErr := c.handleAuthRetry(ctx, sid, err)
-		if retryErr != nil {
-			return retryErr
-		}
-
-		return c.doRequest(ctx, method, path, newSID, body, result)
+		return c.reauthAndReplay(ctx, sid, err, func(sid string) error {
+			return c.doRequest(ctx, method, path, sid, body, result)
+		})
 	})
 }
 
@@ -363,11 +364,9 @@ func (c *Client) PostMultipartReader(ctx context.Context, path, name string, fil
 		if !errors.As(err, &authErr) {
 			return err
 		}
-		newSID, err := c.handleAuthRetry(ctx, sid, err)
-		if err != nil {
-			return err
-		}
-		return c.sendMultipart(ctx, path, newSID, body, contentType, result)
+		return c.reauthAndReplay(ctx, sid, err, func(sid string) error {
+			return c.sendMultipart(ctx, path, sid, body, contentType, result)
+		})
 	})
 	if mayHaveApplied(err, live) {
 		return &UncertainError{err}
@@ -451,7 +450,7 @@ func (c *Client) Close() {
 		return
 	}
 
-	if err := c.logout(context.Background(), sid); err != nil {
+	if _, err := c.logout(context.Background(), sid); err != nil {
 		return
 	}
 
@@ -464,27 +463,34 @@ func (c *Client) Close() {
 // session pool and must not hold up shutdown or a re-login for long.
 const logoutTimeout = 5 * time.Second
 
-// logout ends session sid with DELETE /api/auth. It returns an error only
-// when no reply came back; whatever Pi-hole answers, there is nothing more to
-// try, and a session that was not ended times out on its own. It does not
-// touch c.sid, so a caller may hold c.mu.
-func (c *Client) logout(ctx context.Context, sid string) error {
+// logout ends session sid with DELETE /api/auth. It reports whether Pi-hole
+// confirmed the session is over: FTL answers 204 when it ends one, and its
+// own 401 for one it no longer knows. Any other answer leaves that unknown.
+// The error is set only when no reply came back. It does not touch c.sid, so
+// a caller may hold c.mu.
+func (c *Client) logout(ctx context.Context, sid string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, logoutTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.baseURL+"/api/auth", nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	c.applyCustomHeaders(req.Header)
 	req.Header.Set("X-FTL-SID", sid)
 
 	resp, err := send(c.httpClient, req)
 	if err != nil {
-		return err
+		return false, err
 	}
-	_ = resp.Body.Close()
-	return nil
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return true, nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	var authErr *AuthError
+	gone := errors.As(c.parseError(resp.StatusCode, resp.Header, "/api/auth", body), &authErr) && !authErr.NotFromPiHole
+	return gone, nil
 }
 
 // maxErrorBody bounds how much of an error response is read. FTL's error
@@ -534,12 +540,11 @@ func (c *Client) doRaw(ctx context.Context, hc *http.Client, method, path string
 		if !errors.As(err, &authErr) {
 			return err
 		}
-		newSID, err := c.handleAuthRetry(ctx, sid, err)
-		if err != nil {
-			return err
-		}
-		resp, err = c.sendRaw(ctx, hc, method, path, newSID, body) //nolint:bodyclose // returned to the caller, who closes it
-		return err
+		return c.reauthAndReplay(ctx, sid, err, func(sid string) error {
+			var replayErr error
+			resp, replayErr = c.sendRaw(ctx, hc, method, path, sid, body) //nolint:bodyclose // returned to the caller, who closes it
+			return replayErr
+		})
 	})
 	if err != nil {
 		return nil, err

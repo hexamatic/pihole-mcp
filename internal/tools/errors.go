@@ -161,9 +161,10 @@ func RefusalHint(err error) string {
 			"Cloudflare Access service token (PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance), " +
 			"and if they are already set, check the proxy still accepts them, since a service token or app password " +
 			"can expire or be revoked. A proxy that replaces error pages with its own hides Pi-hole's refusal the " +
-			"same way, so if the proxy is not the cause, check PIHOLE_PASSWORD too."
+			"same way, so if the proxy is not the cause, check PIHOLE_PASSWORD (PIHOLE_<n>_PASSWORD for a numbered " +
+			"instance) too."
 	case errors.As(err, &authErr):
-		return "Check PIHOLE_PASSWORD or use an application password."
+		return "Check PIHOLE_PASSWORD (PIHOLE_<n>_PASSWORD for a numbered instance), or use an application password."
 	}
 	return ""
 }
