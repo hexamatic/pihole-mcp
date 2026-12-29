@@ -173,6 +173,7 @@ func (c *Client) AwaitRestart(ctx context.Context, sent time.Time) error {
 			startedFrom := probed.Add(-up)
 			startedBy := time.Now().Add(-up)
 			if startedFrom.After(sent) || (seen && startedFrom.After(seenStartedBy.Add(processChangeMargin))) {
+				c.forgetAbandonedBefore(startedFrom)
 				return nil
 			}
 			if !seen || startedBy.Before(seenStartedBy) {

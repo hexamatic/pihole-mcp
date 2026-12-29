@@ -2,6 +2,7 @@ package pihole
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -37,7 +38,7 @@ func TestParseError_NotFromPiHole(t *testing.T) {
 		"a session off /auth":        {401, "/info/version", `{"session":{"valid":false}}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := c.parseError(tc.status, http.Header{}, tc.path, []byte(tc.body))
+			err := c.parseError(tc.status, http.Header{}, tc.path, []byte(tc.body), "")
 			var authErr *AuthError
 			var forbiddenErr *ForbiddenError
 			var got bool
@@ -270,15 +271,16 @@ func TestClient_BlockedLogoutBoundsAbandonedSessions(t *testing.T) {
 	}
 }
 
-// TestClient_ErrorPageProxyRecoversFromEveryExpiry: behind a proxy that puts
+// TestClient_ErrorPageProxyRecoversOnceFTLRestarts: behind a proxy that puts
 // its own page in place of every error, Pi-hole's 401 for an expired session,
-// and for the logout of one, look like the proxy's. The replay on the new
-// session succeeds each time, which takes the abandoned count back, so the
-// server never stops recovering, however many FTL restarts there are.
-func TestClient_ErrorPageProxyRecoversFromEveryExpiry(t *testing.T) {
+// and for the logout of one, look like the proxy's, so each expiry leaves a
+// record. An FTL restart the server sees ends every session, so the records
+// from before it go, and the server logs in again rather than stalling.
+func TestClient_ErrorPageProxyRecoversOnceFTLRestarts(t *testing.T) {
 	var mu sync.Mutex
 	logins := 0
 	live := ""
+	started := time.Now().Add(-time.Hour)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -290,19 +292,48 @@ func TestClient_ErrorPageProxyRecoversFromEveryExpiry(t *testing.T) {
 		case r.Header.Get("X-FTL-SID") != live:
 			// Pi-hole's 401, with the proxy's page in place of its body.
 			proxyRefusal(w)
+		case r.URL.Path == "/api/info/ftl":
+			writeJSON(w, map[string]any{"ftl": map[string]any{"uptime": float64(time.Since(started).Milliseconds())}})
 		default:
 			writeJSON(w, map[string]any{})
-			// FTL restarts after every request, ending every session.
-			live = ""
 		}
 	}))
 	defer srv.Close()
-	c := New(srv.URL, "test", WithHTTPClient(srv.Client()))
+	c := New(srv.URL, "test", WithRetry(0, time.Second), WithRestartWait(2*time.Second))
+	restart := func() {
+		mu.Lock()
+		live, started = "", time.Now()
+		mu.Unlock()
+	}
 
-	for i := range 3 * abandonedLimit {
+	if err := c.Get(context.Background(), "/info/version", nil); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	// Each expiry costs a record, until the limit stops the replacement logins.
+	for i := range abandonedLimit {
+		restart()
 		if err := c.Get(context.Background(), "/info/version", nil); err != nil {
 			t.Fatalf("call %d: %v", i+1, err)
 		}
+	}
+	restart()
+	sent := time.Now()
+	if err := c.Get(context.Background(), "/info/version", nil); err == nil {
+		t.Fatal("the limit did not stop a replacement login")
+	}
+	// The server sees the restart, as it does after a change that restarts FTL.
+	mu.Lock()
+	started = time.Now()
+	mu.Unlock()
+	c.mu.Lock()
+	c.sid = ""
+	c.mu.Unlock()
+	if err := c.AwaitRestart(context.Background(), sent); err != nil {
+		t.Fatalf("AwaitRestart: %v", err)
+	}
+	restart()
+	if err := c.Get(context.Background(), "/info/version", nil); err != nil {
+		t.Errorf("after the restart: %v, want the records from before it dropped", err)
 	}
 }
 
@@ -312,15 +343,41 @@ func TestReserveAbandoned(t *testing.T) {
 	c := New("http://pi.hole", "test")
 	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	for i := range abandonedLimit {
-		if c.reserveAbandoned(t0) == 0 {
+		if !c.reserveAbandoned(t0) {
 			t.Fatalf("reservation %d refused below the limit", i+1)
 		}
 	}
-	if c.reserveAbandoned(t0.Add(abandonedWindow-time.Second)) != 0 {
+	if c.reserveAbandoned(t0.Add(abandonedWindow - time.Second)) {
 		t.Error("a reservation past the limit was granted inside the window")
 	}
-	if c.reserveAbandoned(t0.Add(abandonedWindow)) == 0 {
+	if !c.reserveAbandoned(t0.Add(abandonedWindow)) {
 		t.Error("a reservation was refused after the window had passed")
+	}
+}
+
+// TestForgetAbandonedBefore: a restart ends the sessions from before it, and
+// only those.
+func TestForgetAbandonedBefore(t *testing.T) {
+	c := New("http://pi.hole", "test")
+	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	c.abandoned = []time.Time{t0, t0.Add(time.Minute), t0.Add(2 * time.Minute)}
+	c.forgetAbandonedBefore(t0.Add(90 * time.Second))
+	if len(c.abandoned) != 1 || !c.abandoned[0].Equal(t0.Add(2*time.Minute)) {
+		t.Errorf("abandoned = %v, want only the one after the restart", c.abandoned)
+	}
+}
+
+// TestClient_LogoutNeedsPiHolesConfirmation: FTL ends a session with a 204.
+// A 200 is something in front of it answering, and confirms nothing.
+func TestClient_LogoutNeedsPiHolesConfirmation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("OK\n"))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "test", WithRetry(0, time.Second))
+	if ended, err := c.logout(context.Background(), "sid-1"); err != nil || ended {
+		t.Errorf("logout = %v, %v; want a 200 left unconfirmed", ended, err)
 	}
 }
 
@@ -340,7 +397,7 @@ func TestHandleAuthRetry_EndedContextKeepsTheSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	cause := &AuthError{&APIError{StatusCode: http.StatusUnauthorized, NotFromPiHole: true}}
-	if _, _, err := c.handleAuthRetry(ctx, "sid-1", cause); !errors.Is(err, context.Canceled) {
+	if _, err := c.handleAuthRetry(ctx, "sid-1", cause); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 	if c.sid != "sid-1" {
@@ -363,6 +420,13 @@ func TestClient_NotPiHolesReplyIsNotSuccess(t *testing.T) {
 		"redirect without a Location": {
 			reply: func(w http.ResponseWriter) { w.WriteHeader(http.StatusFound) },
 			check: func(err error) bool { var e *RedirectError; return errors.As(err, &e) },
+		},
+		"sign-in page with a malformed Content-Type": {
+			reply: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/html; charset")
+				_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
+			},
+			check: func(err error) bool { var e *WebPageError; return errors.As(err, &e) },
 		},
 		"sign-in page with 200": {
 			reply: func(w http.ResponseWriter) {
@@ -427,21 +491,22 @@ func TestClient_SignInPageAtLogin(t *testing.T) {
 // Every credential the client sends is hidden in it; a short word is not, so
 // ordinary messages are left alone.
 func TestClient_RedactsCredentialsInReplies(t *testing.T) {
-	c := New("https://svc:url-password-1@pi.example", "pihole-password-1", WithCustomHeaders(http.Header{
+	c := New("https://svc:url-password-1@pi.example", "admin", WithCustomHeaders(http.Header{
 		"Cf-Access-Client-Secret": {"cf-secret-value-1"},
 		"Authorization":           {"Bearer token-value-1"},
-		"X-Tenant":                {"lab"},
+		"X-Tenant":                {"la"},
 	}))
-	body := `{"error":{"key":"forbidden","message":"rejected cf-secret-value-1 and Bearer token-value-1 for lab",` +
-		`"hint":"saw token-value-1, pihole-password-1 and url-password-1"}}`
-	err := c.parseError(http.StatusForbidden, http.Header{}, "/config", []byte(body))
-	for _, secret := range []string{"cf-secret-value-1", "token-value-1", "pihole-password-1", "url-password-1"} {
+	basic := base64.StdEncoding.EncodeToString([]byte("svc:url-password-1"))
+	body := `{"error":{"key":"forbidden","message":"rejected cf-secret-value-1 and Bearer token-value-1 for la",` +
+		`"hint":"saw token-value-1, admin, url-password-1, Basic ` + basic + ` and session sid-secret-1"}}`
+	err := c.parseError(http.StatusForbidden, http.Header{}, "/config", []byte(body), "sid-secret-1")
+	for _, secret := range []string{"cf-secret-value-1", "token-value-1", "admin", "url-password-1", basic, "sid-secret-1"} {
 		if strings.Contains(err.Error(), secret) {
 			t.Errorf("error shows %q: %v", secret, err)
 		}
 	}
-	if !strings.Contains(err.Error(), "for lab") {
-		t.Errorf("a short value was hidden too, mangling the message: %v", err)
+	if !strings.Contains(err.Error(), "for la") {
+		t.Errorf("a two-letter value was hidden too, mangling the message: %v", err)
 	}
 }
 

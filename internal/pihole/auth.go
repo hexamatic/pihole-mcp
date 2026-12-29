@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -37,7 +38,7 @@ func (c *Client) login(ctx context.Context) error {
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		apiErr := c.parseError(resp.StatusCode, resp.Header, "/api/auth", respBody)
+		apiErr := c.parseError(resp.StatusCode, resp.Header, "/api/auth", respBody, "")
 
 		// A 401 is a genuinely bad password. Anything else — a full session pool,
 		// the failed-login limiter, a wedged server — is Pi-hole declining to
@@ -106,11 +107,11 @@ func (c *Client) ensureAuth(ctx context.Context) (string, error) {
 }
 
 // abandonedLimit and abandonedWindow bound the sessions this server leaves
-// live on Pi-hole: each one refused by a proxy, which then refused its logout
-// too, and replaced by a fresh login. Pi-hole frees a seat only when a session
-// times out (webserver.session.timeout, 30 minutes by default) and keeps 16 by
-// default (webserver.api.max_sessions), so at the defaults no more than 4 of
-// them are ever this server's leftovers.
+// live on Pi-hole: each one refused by a proxy, whose logout Pi-hole did not
+// confirm, and replaced by a fresh login. Pi-hole frees a seat only when a
+// session times out (webserver.session.timeout, 30 minutes by default) or FTL
+// restarts, and keeps 16 by default (webserver.api.max_sessions), so at the
+// defaults no more than 4 of them are ever this server's leftovers.
 const (
 	abandonedLimit  = 4
 	abandonedWindow = 30 * time.Minute
@@ -118,24 +119,12 @@ const (
 
 // reauthAndReplay recovers from cause, a 401 on sid: it logs in again (see
 // handleAuthRetry) and calls replay with the session that results.
-//
-// A session left live because its logout was refused counts against
-// abandonedLimit until the replay succeeds. Then Pi-hole was reachable all
-// along and the old session most likely expired, which is how a routine
-// expiry or an FTL restart looks behind a proxy that puts its own page in
-// place of every error, and the count is taken back.
 func (c *Client) reauthAndReplay(ctx context.Context, sid string, cause error, replay func(sid string) error) error {
-	newSID, abandoned, err := c.handleAuthRetry(ctx, sid, cause)
+	newSID, err := c.handleAuthRetry(ctx, sid, cause)
 	if err != nil {
 		return err
 	}
-	err = replay(newSID)
-	if err == nil && abandoned != 0 {
-		c.mu.Lock()
-		delete(c.abandoned, abandoned)
-		c.mu.Unlock()
-	}
-	return err
+	return replay(newSID)
 }
 
 // handleAuthRetry re-authenticates after cause, a 401 response, and returns
@@ -151,63 +140,63 @@ func (c *Client) reauthAndReplay(ctx context.Context, sid string, cause error, r
 // When Pi-hole does not confirm the logout, the login still follows, because
 // a proxy that rewrites the body of Pi-hole's own 401 looks the same and the
 // session it hides must be replaced. The old session is then recorded as
-// abandoned, and the second value is the record's key. Once abandonedLimit
-// are recorded, the session is kept and the refusal returned instead, so a
-// proxy that refuses requests and logouts alike cannot take Pi-hole's seats
-// one login at a time.
-func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error) (string, uint64, error) {
+// abandoned, and once abandonedLimit are recorded the session is kept and the
+// refusal returned instead, so a proxy that refuses requests and logouts alike
+// cannot take Pi-hole's seats one login at a time. A record lasts until
+// abandonedWindow has passed or this server sees FTL restart, which ends
+// every session: behind a proxy that rewrites error pages, each restart makes
+// one record, and a run of configuration changes would otherwise reach the
+// limit with no seat taken.
+func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	// Another goroutine already refreshed.
 	if c.sid != oldSID {
-		return c.sid, 0, nil
+		return c.sid, nil
 	}
 
 	// A request whose context has ended cannot log in again, and clearing
 	// the session here would lose track of one that may still be live.
 	if err := ctx.Err(); err != nil {
-		return "", 0, err
+		return "", err
 	}
 
-	var abandoned uint64
 	var authErr *AuthError
 	if oldSID != "" && errors.As(cause, &authErr) && authErr.NotFromPiHole {
 		ended, _ := c.logout(ctx, oldSID)
 		if err := ctx.Err(); err != nil {
-			return "", 0, err
+			return "", err
 		}
-		if !ended {
-			if abandoned = c.reserveAbandoned(time.Now()); abandoned == 0 {
-				return "", 0, cause
-			}
+		if !ended && !c.reserveAbandoned(time.Now()) {
+			return "", cause
 		}
 	}
 
 	// Clear stale SID and re-authenticate.
 	c.sid = ""
 	if err := c.login(ctx); err != nil {
-		return "", 0, err
+		return "", err
 	}
-	return c.sid, abandoned, nil
+	return c.sid, nil
 }
 
-// reserveAbandoned records a session about to be left live on Pi-hole and
-// returns the record's key, or 0 when abandonedLimit records already fall
+// reserveAbandoned records a session about to be left live on Pi-hole, and
+// reports false, recording nothing, when abandonedLimit records already fall
 // within abandonedWindow of now. Caller holds c.mu.
-func (c *Client) reserveAbandoned(now time.Time) uint64 {
-	for key, at := range c.abandoned {
-		if now.Sub(at) >= abandonedWindow {
-			delete(c.abandoned, key)
-		}
-	}
+func (c *Client) reserveAbandoned(now time.Time) bool {
+	c.abandoned = slices.DeleteFunc(c.abandoned, func(at time.Time) bool { return now.Sub(at) >= abandonedWindow })
 	if len(c.abandoned) >= abandonedLimit {
-		return 0
+		return false
 	}
-	if c.abandoned == nil {
-		c.abandoned = map[uint64]time.Time{}
-	}
-	c.abandonedSeq++
-	c.abandoned[c.abandonedSeq] = now
-	return c.abandonedSeq
+	c.abandoned = append(c.abandoned, now)
+	return true
+}
+
+// forgetAbandonedBefore drops the records of sessions abandoned before t, the
+// earliest the running FTL can have started: a restart ended them all.
+func (c *Client) forgetAbandonedBefore(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.abandoned = slices.DeleteFunc(c.abandoned, func(at time.Time) bool { return at.Before(t) })
 }

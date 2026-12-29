@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,10 +39,9 @@ type Client struct {
 	locks keyedMutex
 	mu    sync.RWMutex
 	sid   string
-	// abandoned records the sessions left live on Pi-hole after a refused
-	// logout, by key, with when (see reserveAbandoned). Guarded by mu.
-	abandoned    map[uint64]time.Time
-	abandonedSeq uint64
+	// abandoned records when each session left live on Pi-hole after an
+	// unconfirmed logout was abandoned (see reserveAbandoned). Guarded by mu.
+	abandoned []time.Time
 }
 
 // Option configures the Pi-hole client.
@@ -128,8 +128,11 @@ type RedirectError struct {
 	// Upgrade is set when the redirect moves the same host from http to
 	// https, as a proxy's automatic HTTPS does.
 	Upgrade bool
-	// OtherHost is set when Location is on another host than the request.
-	OtherHost bool
+	// Downgrade is set when the redirect moves from https to http.
+	Downgrade bool
+	// OtherOrigin is set when Location is on another host, or on another
+	// port of the same host, than the request.
+	OtherOrigin bool
 }
 
 // proxyCredentialsAdvice ends the errors for a reply that an authenticating
@@ -147,11 +150,15 @@ func (e *RedirectError) Error() string {
 	case e.Upgrade:
 		return fmt.Sprintf("pi-hole's address redirects from http to https; set PIHOLE_URL to %s, since %s. "+
 			"Until then every request, the login included, goes out unencrypted before it is redirected", e.Base, follow)
-	case e.Base != "" && e.OtherHost:
+	case e.Base != "" && e.Downgrade:
+		return fmt.Sprintf("pi-hole's address redirected from https to http, to %s, and %s. Setting PIHOLE_URL "+
+			"to %s would send the Pi-hole password and any custom headers unencrypted, so find out why the https "+
+			"address redirects before you do", e.Location, follow, e.Base)
+	case e.Base != "" && e.OtherOrigin:
 		// Every login sends the password, and every request the custom
-		// headers, to PIHOLE_URL, so another host must not be taken on trust.
-		return fmt.Sprintf("pi-hole's address redirected to %s, on another host. If that is your Pi-hole, set "+
-			"PIHOLE_URL to %s, since %s; check first, because the Pi-hole password and any custom headers "+
+		// headers, to PIHOLE_URL, so another origin must not be taken on trust.
+		return fmt.Sprintf("pi-hole's address redirected to %s, on another host or port. If that is your Pi-hole, "+
+			"set PIHOLE_URL to %s, since %s; check first, because the Pi-hole password and any custom headers "+
 			"go to PIHOLE_URL with every login", e.Location, e.Base, follow)
 	case e.Base != "":
 		return fmt.Sprintf("pi-hole's address redirected to %s; set PIHOLE_URL to %s, since %s", e.Location, e.Base, follow)
@@ -183,8 +190,14 @@ func isWebPage(resp *http.Response) bool {
 	if resp.StatusCode == http.StatusNoContent || resp.ContentLength == 0 {
 		return false
 	}
-	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	return err == nil && (mediaType == "text/html" || mediaType == "application/xhtml+xml")
+	contentType := resp.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		// "text/html; charset" fails to parse, and is a page all the same.
+		before, _, _ := strings.Cut(contentType, ";")
+		mediaType = strings.ToLower(strings.TrimSpace(before))
+	}
+	return mediaType == "text/html" || mediaType == "application/xhtml+xml"
 }
 
 // newRedirectError describes a redirect from the request URL from to loc,
@@ -221,10 +234,23 @@ func newRedirectError(from *url.URL, loc, apiRoot string) *RedirectError {
 		base := *to
 		base.Path, base.RawPath = to.Path[:i], ""
 		e.Base = base.String()
-		e.Upgrade = from.Scheme == "http" && to.Scheme == "https" && strings.EqualFold(from.Hostname(), to.Hostname())
-		e.OtherHost = !strings.EqualFold(from.Hostname(), to.Hostname())
+		sameHost := strings.EqualFold(from.Hostname(), to.Hostname())
+		e.Upgrade = from.Scheme == "http" && to.Scheme == "https" && sameHost
+		e.Downgrade = from.Scheme == "https" && to.Scheme == "http"
+		e.OtherOrigin = !sameHost || (from.Scheme == to.Scheme && effectivePort(from) != effectivePort(to))
 	}
 	return e
+}
+
+// effectivePort is u's port, or its scheme's default when it names none.
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 // noRedirectTransport turns any redirect into a *RedirectError before
@@ -458,7 +484,7 @@ func (c *Client) sendMultipart(ctx context.Context, path, sid string, body []byt
 	}
 
 	if resp.StatusCode >= 400 {
-		return c.parseError(resp.StatusCode, resp.Header, path, respBody)
+		return c.parseError(resp.StatusCode, resp.Header, path, respBody, sid)
 	}
 
 	if result != nil && len(respBody) > 0 {
@@ -527,7 +553,9 @@ const logoutTimeout = 5 * time.Second
 
 // logout ends session sid with DELETE /api/auth. It reports whether Pi-hole
 // confirmed the session is over: FTL answers 204 when it ends one, and its
-// own 401 for one it no longer knows. Any other answer leaves that unknown.
+// own 401 for one it no longer knows. Any other answer leaves that unknown,
+// a 200 included, which FTL never sends here but a proxy answering for it
+// might.
 // The error is set only when no reply came back. It does not touch c.sid, so
 // a caller may hold c.mu.
 func (c *Client) logout(ctx context.Context, sid string) (bool, error) {
@@ -546,12 +574,12 @@ func (c *Client) logout(ctx context.Context, sid string) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+	if resp.StatusCode == http.StatusNoContent {
 		return true, nil
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	var authErr *AuthError
-	gone := errors.As(c.parseError(resp.StatusCode, resp.Header, "/api/auth", body), &authErr) && !authErr.NotFromPiHole
+	gone := errors.As(c.parseError(resp.StatusCode, resp.Header, "/api/auth", body, sid), &authErr) && !authErr.NotFromPiHole
 	return gone, nil
 }
 
@@ -632,7 +660,7 @@ func (c *Client) sendRaw(ctx context.Context, hc *http.Client, method, path, sid
 	}
 	defer func() { _ = resp.Body.Close() }()
 	errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-	return nil, c.parseError(resp.StatusCode, resp.Header, path, errBody)
+	return nil, c.parseError(resp.StatusCode, resp.Header, path, errBody, sid)
 }
 
 // doRequest executes a single API request without auth retry logic.
@@ -660,7 +688,7 @@ func (c *Client) doRequest(ctx context.Context, method, path, sid string, body, 
 
 	// Error responses.
 	if resp.StatusCode >= 400 {
-		return c.parseError(resp.StatusCode, resp.Header, path, respBody)
+		return c.parseError(resp.StatusCode, resp.Header, path, respBody, sid)
 	}
 
 	// Success — unmarshal if result is provided.
@@ -701,8 +729,10 @@ func (c *Client) buildRequest(ctx context.Context, method, path, sid string, bod
 	return req, nil
 }
 
-// parseError converts an error response into a typed error.
-func (c *Client) parseError(statusCode int, header http.Header, path string, body []byte) error {
+// parseError converts an error response into a typed error. sid is the
+// session the request carried, "" for none, which is hidden in the text kept
+// from the reply along with every other credential the client sends.
+func (c *Client) parseError(statusCode int, header http.Header, path string, body []byte, sid string) error {
 	apiErr := &APIError{
 		StatusCode: statusCode,
 		Endpoint:   path,
@@ -712,8 +742,8 @@ func (c *Client) parseError(statusCode int, header http.Header, path string, bod
 	var errResp errorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Key != "" {
 		apiErr.Key = errResp.Error.Key
-		apiErr.Message = c.redact(errResp.Error.Message)
-		apiErr.Hint = c.redact(errResp.Error.Hint)
+		apiErr.Message = c.redact(errResp.Error.Message, sid)
+		apiErr.Hint = c.redact(errResp.Error.Hint, sid)
 	} else {
 		apiErr.Key = "unknown"
 		apiErr.Message = fmt.Sprintf("HTTP %d", statusCode)
@@ -723,23 +753,26 @@ func (c *Client) parseError(statusCode int, header http.Header, path string, bod
 	return classifyError(apiErr)
 }
 
-// minSecretLen is the shortest credential redact hides. Anything shorter is
-// no secret worth the name, and hiding it would mangle ordinary words.
-const minSecretLen = 6
+// minSecretLen is the shortest credential redact hides. Two characters
+// cannot be told apart from the words around them, and hiding them would
+// leave the message unreadable.
+const minSecretLen = 3
 
 // redact hides every credential this client sends in text taken from a reply:
-// the Pi-hole password, the password in PIHOLE_URL, and each custom header
-// value and the words in it, so a token after "Bearer" is caught on its own.
-// A proxy can echo what it was sent, in a reply shaped like Pi-hole's, and
-// that text reaches tool errors, -check output and logs.
-func (c *Client) redact(s string) string {
+// the Pi-hole password, the session IDs given, the password in PIHOLE_URL
+// and the HTTP Basic token Go builds from it, and each custom header value
+// and the words in it, so a token after "Bearer" is caught on its own. A
+// proxy can echo what it was sent, in a reply shaped like Pi-hole's, and that
+// text reaches tool errors, -check output and logs.
+func (c *Client) redact(s string, sids ...string) string {
 	if s == "" {
 		return s
 	}
-	secrets := []string{c.password}
+	secrets := append([]string{c.password}, sids...)
 	if u, err := url.Parse(c.baseURL); err == nil && u.User != nil {
 		if password, ok := u.User.Password(); ok {
-			secrets = append(secrets, password)
+			secrets = append(secrets, password,
+				base64.StdEncoding.EncodeToString([]byte(u.User.Username()+":"+password)))
 		}
 	}
 	for _, values := range c.customHeaders {

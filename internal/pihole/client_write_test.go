@@ -363,6 +363,8 @@ func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 		// cover, so its credentials would be printed.
 		{"malformed with credentials", "http:user:hunter2@pi.lan/api/auth", []string{"could not be read"}},
 		{"not http", "mailto:admin@pi.lan", []string{"could not be read"}},
+		{"another port on the same host", "http://pi.lan:8080/api/auth",
+			[]string{"on another host or port", "set PIHOLE_URL to http://pi.lan:8080,", "check first"}},
 		{"sign-in page", "https://sso.lan/login?rd=pi.lan",
 			[]string{"redirected to https://sso.lan/login,", "not Pi-hole's API", "sign-in page",
 				"user:password in PIHOLE_URL", "PIHOLE_CUSTOM_HEADERS"}},
@@ -383,6 +385,18 @@ func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 				t.Errorf("message %q shows the redirect's credentials", msg)
 			}
 		})
+	}
+}
+
+// TestRedirectError_WarnsOfADowngrade: pointing PIHOLE_URL at an http
+// address an https one redirects to would send the password unencrypted.
+func TestRedirectError_WarnsOfADowngrade(t *testing.T) {
+	from, _ := url.Parse("https://pi.lan/api/auth")
+	msg := newRedirectError(from, "http://pi.lan/api/auth", "/api").Error()
+	for _, want := range []string{"from https to http", "unencrypted", "find out why"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message %q lacks %q", msg, want)
+		}
 	}
 }
 
