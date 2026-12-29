@@ -143,22 +143,25 @@ func TransportHint(err error) string {
 // by Pi-hole or by something in front of it, or "" for any other error.
 //
 // The two need different advice. Pi-hole's own 401 means its password is
-// wrong. A 401 or 403 without Pi-hole's reply format came from in front of
-// it, almost always an authenticating proxy, and no Pi-hole password can get
-// past that; only credentials the proxy accepts can. Exported for -check, as
-// TransportHint is, so both surfaces give the same advice.
+// wrong. A 401 or 403 without Pi-hole's reply format was answered by
+// something in front of it: usually an authenticating proxy refusing this
+// server, which only credentials the proxy accepts get past, but sometimes a
+// proxy that puts its own page in place of every error, Pi-hole's refusal of
+// the password included. Exported for -check, as TransportHint is, so both
+// surfaces give the same advice.
 func RefusalHint(err error) string {
 	var authErr *pihole.AuthError
 	var forbiddenErr *pihole.ForbiddenError
 	switch {
 	case errors.As(err, &authErr) && authErr.NotFromPiHole,
 		errors.As(err, &forbiddenErr) && forbiddenErr.NotFromPiHole:
-		return "The refusal did not come from Pi-hole: the reply was not in Pi-hole's API format, so something " +
-			"in front of it, usually an authenticating proxy, turned the request away, and the Pi-hole password " +
-			"cannot get past it. Give this server credentials the proxy accepts: user:password in PIHOLE_URL for " +
-			"HTTP Basic, or PIHOLE_CUSTOM_HEADERS for anything else, such as a Cloudflare Access service token " +
-			"(PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance). If they are already set, check " +
-			"the proxy still accepts them: a service token or app password can expire or be revoked."
+		return "The reply was not in Pi-hole's API format, so something in front of Pi-hole answered for it. " +
+			"Usually that is an authenticating proxy refusing this server: give it credentials the proxy accepts, " +
+			"user:password in PIHOLE_URL for HTTP Basic or PIHOLE_CUSTOM_HEADERS for anything else, such as a " +
+			"Cloudflare Access service token (PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance), " +
+			"and if they are already set, check the proxy still accepts them, since a service token or app password " +
+			"can expire or be revoked. A proxy that replaces error pages with its own hides Pi-hole's refusal the " +
+			"same way, so if the proxy is not the cause, check PIHOLE_PASSWORD too."
 	case errors.As(err, &authErr):
 		return "Check PIHOLE_PASSWORD or use an application password."
 	}

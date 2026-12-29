@@ -650,7 +650,7 @@ func (c *Client) parseError(statusCode int, header http.Header, path string, bod
 	} else {
 		apiErr.Key = "unknown"
 		apiErr.Message = fmt.Sprintf("HTTP %d", statusCode)
-		apiErr.NotFromPiHole = !isSessionReply(body)
+		apiErr.NotFromPiHole = !isSessionReply(path, body)
 	}
 
 	return classifyError(apiErr)
@@ -658,12 +658,19 @@ func (c *Client) parseError(statusCode int, header http.Header, path string, bod
 
 // isSessionReply reports whether body is FTL's session object, which is how
 // it refuses a login ({"session":{"valid":false,"message":"password
-// incorrect"}}) instead of with its error envelope.
-func isSessionReply(body []byte) bool {
-	var reply struct {
-		Session json.RawMessage `json:"session"`
+// incorrect"}}) instead of with its error envelope. Only /auth answers with
+// one, and always with valid as a boolean, so anything looser is not taken
+// as Pi-hole's.
+func isSessionReply(path string, body []byte) bool {
+	if path != "/auth" && path != "/api/auth" {
+		return false
 	}
-	return json.Unmarshal(body, &reply) == nil && len(reply.Session) > 0 && string(reply.Session) != "null"
+	var reply struct {
+		Session *struct {
+			Valid *bool `json:"valid"`
+		} `json:"session"`
+	}
+	return json.Unmarshal(body, &reply) == nil && reply.Session != nil && reply.Session.Valid != nil
 }
 
 // isAuthError checks if an error is an AuthError.

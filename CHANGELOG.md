@@ -14,7 +14,7 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ### Changed
 
-- **A refusal from a proxy in front of Pi-hole is no longer reported as a wrong password.** A 401 or 403 without Pi-hole's reply format came from something in front of Pi-hole, and the error used to say to check `PIHOLE_PASSWORD`, which cannot help. It now says the refusal did not come from Pi-hole and how to give the server credentials the proxy accepts, in tool errors and in `-check`. `-check` also gives the password advice for Pi-hole's own refusal, which it used to leave out.
+- **A refusal from a proxy in front of Pi-hole is no longer reported as a wrong password.** A 401 or 403 without Pi-hole's reply format was answered by something in front of Pi-hole, usually an authenticating proxy, and the error used to say only to check `PIHOLE_PASSWORD`. It now says the reply was not Pi-hole's and how to give the server credentials the proxy accepts, and still names the password for a proxy that hides Pi-hole's own refusal behind an error page, in tool errors and in `-check`. `-check` also gives the password advice for Pi-hole's own refusal, which it used to leave out.
 - **A redirect to a sign-in page now says how to get past it.** When something in front of Pi-hole redirects the server to a sign-in page, the error used to say only to point `PIHOLE_URL` somewhere else. It now also says how to give the server credentials the proxy accepts: `user:password` in `PIHOLE_URL` for HTTP Basic, or `PIHOLE_CUSTOM_HEADERS` for anything else.
 
 ### Fixed

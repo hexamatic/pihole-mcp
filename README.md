@@ -817,9 +817,9 @@ Retrying will not help, so pihole-mcp does not: it reports the problem instead o
 
 Pi-hole rate-limits repeated failed logins, and the limiter does not distinguish between "wrong password" and "the password you just fixed". Wait a few seconds and try again. If it persists, confirm you are using the admin password or an [application password](https://docs.pi-hole.net/api/auth/), not the web interface's TOTP code.
 
-### "The refusal did not come from Pi-hole"
+### "The reply was not in Pi-hole's API format"
 
-A 401 or 403 came back without Pi-hole's reply format, so something in front of Pi-hole refused the request before Pi-hole saw it, usually an authenticating proxy. The Pi-hole password cannot help here. Give the server credentials the proxy accepts, as [Behind an authenticating proxy](#behind-an-authenticating-proxy) describes, or, if they are already set, check the proxy still accepts them: a service token or app password can expire or be revoked. A session a proxy refuses part way through is logged out before the server logs in again, so a proxy that refuses now and then does not fill Pi-hole's session pool.
+A 401 or 403 came back without Pi-hole's reply format, so something in front of Pi-hole answered for it. Usually that is an authenticating proxy refusing the server: give it credentials the proxy accepts, as [Behind an authenticating proxy](#behind-an-authenticating-proxy) describes, or, if they are already set, check the proxy still accepts them, since a service token or app password can expire or be revoked. A proxy that replaces error pages with its own, such as Traefik's `errors` middleware, hides Pi-hole's own refusal of the password the same way, so if the proxy is not the cause, check `PIHOLE_PASSWORD` too. A session refused part way through is logged out before the server logs in again, so a proxy that refuses now and then does not fill Pi-hole's session pool.
 
 ### "redirected to …, which is not Pi-hole's API"
 

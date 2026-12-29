@@ -113,6 +113,10 @@ func (c *Client) ensureAuth(ctx context.Context) (string, error) {
 // now and then does not fill the pool with abandoned sessions and lock out the
 // web interface. The login still follows: a proxy that rewrites the body of
 // Pi-hole's own 401 looks the same, and the session it hides must be replaced.
+// So when the proxy refuses the logout too, the old session is left to time
+// out, as every refused session was before. Keeping it instead, until a
+// logout is confirmed, would leave a server behind such a proxy holding a
+// session Pi-hole had already expired, refused on every call until restarted.
 func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

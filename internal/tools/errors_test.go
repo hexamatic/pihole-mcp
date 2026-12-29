@@ -29,10 +29,10 @@ func TestToolError_AuthError(t *testing.T) {
 	}
 }
 
-// TestToolError_ProxyRefusal: a 401 or 403 that did not come from Pi-hole is
-// an authenticating proxy refusing the server, and the fix is the proxy's
-// credentials. Advice to check the Pi-hole password would send the user the
-// wrong way.
+// TestToolError_ProxyRefusal: a 401 or 403 without Pi-hole's reply format is
+// usually an authenticating proxy refusing the server, whose fix is the
+// proxy's credentials, and sometimes a proxy hiding Pi-hole's own refusal
+// behind an error page. The advice leads with the first and names the second.
 func TestToolError_ProxyRefusal(t *testing.T) {
 	for name, err := range map[string]error{
 		"401": &pihole.AuthError{APIError: &pihole.APIError{StatusCode: 401, Message: "HTTP 401", NotFromPiHole: true}},
@@ -42,13 +42,13 @@ func TestToolError_ProxyRefusal(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			text := mustText(t, toolError("get stats", err))
-			for _, want := range []string{"did not come from Pi-hole", "user:password in PIHOLE_URL", "PIHOLE_CUSTOM_HEADERS"} {
+			for _, want := range []string{"not in Pi-hole's API format", "user:password in PIHOLE_URL", "PIHOLE_CUSTOM_HEADERS", "replaces error pages"} {
 				if !strings.Contains(text, want) {
 					t.Errorf("message lacks %q: %s", want, text)
 				}
 			}
-			if strings.Contains(text, "Check PIHOLE_PASSWORD") {
-				t.Errorf("message blames the Pi-hole password for a proxy's refusal: %s", text)
+			if strings.Contains(text, "Check PIHOLE_PASSWORD or use an application password") {
+				t.Errorf("message leads with Pi-hole's password advice for a reply Pi-hole did not send: %s", text)
 			}
 		})
 	}

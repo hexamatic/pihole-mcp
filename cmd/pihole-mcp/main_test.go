@@ -238,7 +238,7 @@ func TestRunCheckExplainsRefusals(t *testing.T) {
 				_, _ = w.Write([]byte("Unauthorized"))
 			},
 			want:    "PIHOLE_CUSTOM_HEADERS",
-			notWant: "Check PIHOLE_PASSWORD",
+			notWant: "Check PIHOLE_PASSWORD or use an application password",
 		},
 		"Pi-hole refuses the password": {
 			refuse: func(w http.ResponseWriter) {

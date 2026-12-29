@@ -17,20 +17,25 @@ func TestParseError_NotFromPiHole(t *testing.T) {
 	c := New("http://pi.hole", "test")
 	for name, tc := range map[string]struct {
 		status int
+		path   string
 		body   string
 		want   bool
 	}{
-		"FTL error envelope":            {401, `{"error":{"key":"unauthorized","message":"Unauthorized","hint":null},"took":0.001}`, false},
-		"FTL login refusal":             {401, `{"session":{"valid":false,"totp":false,"sid":null,"validity":-1,"message":"password incorrect"},"took":0.1}`, false},
-		"FTL app_sudo refusal":          {403, `{"error":{"key":"forbidden","message":"Unable to change configuration","hint":"webserver.api.app_sudo is false"}}`, false},
-		"plain text from a proxy":       {401, "Unauthorized\n", true},
-		"HTML from a proxy":             {403, "<html><body><h1>403 Forbidden</h1></body></html>", true},
-		"empty body":                    {401, "", true},
-		"JSON that is not FTL's":        {403, `{"error":"access denied"}`, true},
-		"a null session is not a reply": {401, `{"session":null}`, true},
+		"FTL error envelope":         {401, "/info/version", `{"error":{"key":"unauthorized","message":"Unauthorized","hint":null},"took":0.001}`, false},
+		"FTL login refusal":          {401, "/api/auth", `{"session":{"valid":false,"totp":false,"sid":null,"validity":-1,"message":"password incorrect"},"took":0.1}`, false},
+		"FTL session status refusal": {401, "/auth", `{"session":{"valid":false,"totp":false,"sid":null,"validity":-1}}`, false},
+		"FTL app_sudo refusal":       {403, "/config", `{"error":{"key":"forbidden","message":"Unable to change configuration","hint":"webserver.api.app_sudo is false"}}`, false},
+		"plain text from a proxy":    {401, "/info/version", "Unauthorized\n", true},
+		"HTML from a proxy":          {403, "/info/version", "<html><body><h1>403 Forbidden</h1></body></html>", true},
+		"empty body":                 {401, "/info/version", "", true},
+		"JSON that is not FTL's":     {403, "/info/version", `{"error":"access denied"}`, true},
+		"a null session":             {401, "/api/auth", `{"session":null}`, true},
+		"a session that is a string": {401, "/api/auth", `{"session":"expired"}`, true},
+		"a session without valid":    {401, "/api/auth", `{"session":{"message":"expired"}}`, true},
+		"a session off /auth":        {401, "/info/version", `{"session":{"valid":false}}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := c.parseError(tc.status, http.Header{}, "/info/version", []byte(tc.body))
+			err := c.parseError(tc.status, http.Header{}, tc.path, []byte(tc.body))
 			var authErr *AuthError
 			var forbiddenErr *ForbiddenError
 			var got bool
