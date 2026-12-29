@@ -83,6 +83,8 @@ func (s *refusingServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case !s.refused:
 		s.refused = true
 		s.refusal(w)
+	case r.URL.Path == "/api/info/ftl":
+		writeJSON(w, map[string]any{"ftl": map[string]any{"uptime": 1000.0}})
 	default:
 		writeJSON(w, map[string]any{})
 	}
@@ -340,20 +342,57 @@ func TestClient_ErrorPageProxyRecoversOnceFTLRestarts(t *testing.T) {
 	}
 }
 
+// TestClient_RestartProbeBoundsAbandonedSessions: the probe that waits out a
+// restart may log in past abandonedLimit, for the session the restart ended,
+// but only once. Behind a proxy that refuses the probe and blocks the logout,
+// a login on every poll would fill Pi-hole's session pool within one wait.
+func TestClient_RestartProbeBoundsAbandonedSessions(t *testing.T) {
+	var mu sync.Mutex
+	logins := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth":
+			mu.Lock()
+			logins++
+			n := logins
+			mu.Unlock()
+			writeJSON(w, authResponse{Session: sessionInfo{Valid: true, SID: fmt.Sprintf("sid-%d", n)}})
+		case r.Method == http.MethodDelete:
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("Forbidden\n"))
+		default:
+			proxyRefusal(w)
+		}
+	}))
+	defer srv.Close()
+	// Three seconds of polling is a dozen probes, more than the limit allows.
+	c := New(srv.URL, "test", WithHTTPClient(srv.Client()), WithRetry(0, time.Second), WithRestartWait(3*time.Second))
+
+	if err := c.AwaitRestart(context.Background(), time.Now()); err == nil {
+		t.Fatal("AwaitRestart = nil, want the proxy's refusals to time it out")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := 1 + abandonedLimit + 1; logins != want {
+		t.Errorf("logins = %d, want %d: the first, one per record, and one past the limit", logins, want)
+	}
+}
+
 // TestReserveAbandoned: a record falls out of the count once abandonedWindow
 // has passed, when Pi-hole would have timed the session out at its default.
 func TestReserveAbandoned(t *testing.T) {
 	c := New("http://pi.hole", "test")
 	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	for i := range abandonedLimit {
-		if !c.reserveAbandoned(t0, t0) {
+		if !c.reserveAbandoned(t0, t0, abandonedLimit) {
 			t.Fatalf("reservation %d refused below the limit", i+1)
 		}
 	}
-	if c.reserveAbandoned(t0, t0.Add(abandonedWindow-time.Second)) {
+	if c.reserveAbandoned(t0, t0.Add(abandonedWindow-time.Second), abandonedLimit) {
 		t.Error("a reservation past the limit was granted inside the window")
 	}
-	if !c.reserveAbandoned(t0, t0.Add(abandonedWindow)) {
+	if !c.reserveAbandoned(t0, t0.Add(abandonedWindow), abandonedLimit) {
 		t.Error("a reservation was refused after the window had passed")
 	}
 }
@@ -405,7 +444,7 @@ func TestHandleAuthRetry_EndedContextKeepsTheSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	cause := &AuthError{&APIError{StatusCode: http.StatusUnauthorized, NotFromPiHole: true}}
-	if _, err := c.handleAuthRetry(ctx, "sid-1", cause, true); !errors.Is(err, context.Canceled) {
+	if _, err := c.handleAuthRetry(ctx, "sid-1", cause, abandonedLimit); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 	if c.sid != "sid-1" {

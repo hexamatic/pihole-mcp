@@ -199,20 +199,29 @@ func (c *Client) ftlUptime(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
-	var info FTLInfo
+	// FTL reports its uptime in milliseconds (timer_elapsed_msec in
+	// src/api/info.c, v6.7 and v6.8). A reply without it, such as a proxy's
+	// {}, would read as a process that has just started.
+	var info struct {
+		FTL struct {
+			Uptime *float64 `json:"uptime"`
+		} `json:"ftl"`
+	}
 	err = c.doRequest(ctx, http.MethodGet, "/info/ftl", sid, nil, &info)
 	var authErr *AuthError
 	if errors.As(err, &authErr) {
-		// A restarted FTL has not kept this session, and the login this
-		// needs is not capped: the restart ended every session before it.
-		if sid, err = c.handleAuthRetry(ctx, sid, err, false); err == nil {
+		// A restarted FTL has not kept this session. The login this needs
+		// may go one past the limit on abandoned sessions: see
+		// handleAuthRetry.
+		if sid, err = c.handleAuthRetry(ctx, sid, err, abandonedLimit+1); err == nil {
 			err = c.doRequest(ctx, http.MethodGet, "/info/ftl", sid, nil, &info)
 		}
 	}
 	if err != nil {
 		return 0, err
 	}
-	// FTL reports its uptime in milliseconds (timer_elapsed_msec in
-	// src/api/info.c, v6.7 and v6.8).
-	return time.Duration(info.FTL.Uptime * float64(time.Millisecond)), nil
+	if info.FTL.Uptime == nil || *info.FTL.Uptime < 0 {
+		return 0, errors.New("pi-hole's reply to /info/ftl held no uptime")
+	}
+	return time.Duration(*info.FTL.Uptime * float64(time.Millisecond)), nil
 }

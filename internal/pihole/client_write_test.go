@@ -346,6 +346,22 @@ func TestClient_AnUnreadableRedirectDoesNotShowItsCredentials(t *testing.T) {
 	}
 }
 
+// TestRedirectError_UpgradeFromAnotherPortIsChecked: a move to https is only
+// taken for an upgrade from http's usual port. From another one, port 443 may
+// be another service, so the advice asks for a check first.
+func TestRedirectError_UpgradeFromAnotherPortIsChecked(t *testing.T) {
+	from, _ := url.Parse("http://pi.lan:8080/api/auth")
+	e := newRedirectError(from, "https://pi.lan/api/auth", "/api")
+	if e.Upgrade {
+		t.Error("a move from port 8080 to 443 was taken for an upgrade")
+	}
+	for _, want := range []string{"on another host or port", "set PIHOLE_URL to https://pi.lan,", "check first"} {
+		if !strings.Contains(e.Error(), want) {
+			t.Errorf("error %q does not contain %q", e.Error(), want)
+		}
+	}
+}
+
 func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 	from, _ := url.Parse("http://pi.lan/api/auth")
 	for _, tc := range []struct {

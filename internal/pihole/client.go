@@ -238,9 +238,10 @@ func newRedirectError(from *url.URL, loc, apiRoot string) *RedirectError {
 		base.Path, base.RawPath = to.Path[:i], ""
 		e.Base = base.String()
 		sameHost := strings.EqualFold(from.Hostname(), to.Hostname())
-		// Only the plain move to https on its usual port is an upgrade: another
-		// port may be another service on the same host.
-		e.Upgrade = from.Scheme == "http" && to.Scheme == "https" && sameHost && effectivePort(to) == "443"
+		// Only the plain move from http's usual port to https's is an upgrade:
+		// any other port may be another service on the same host.
+		e.Upgrade = from.Scheme == "http" && to.Scheme == "https" && sameHost &&
+			effectivePort(from) == "80" && effectivePort(to) == "443"
 		e.Downgrade = from.Scheme == "https" && to.Scheme == "http"
 		e.OtherOrigin = !sameHost || (!e.Upgrade && effectivePort(from) != effectivePort(to))
 	}

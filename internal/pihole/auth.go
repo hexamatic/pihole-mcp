@@ -112,7 +112,8 @@ func (c *Client) ensureAuth(ctx context.Context) (string, error) {
 // confirm, and replaced by a fresh login. Pi-hole frees a seat only when a
 // session times out (webserver.session.timeout, 30 minutes by default) or FTL
 // restarts, and keeps 16 by default (webserver.api.max_sessions), so at the
-// defaults no more than 4 of them are ever this server's leftovers.
+// defaults no more than 5 of them are ever this server's leftovers: 4, and one
+// more for the probe that waits out a restart (see handleAuthRetry).
 const (
 	abandonedLimit  = 4
 	abandonedWindow = 30 * time.Minute
@@ -121,7 +122,7 @@ const (
 // reauthAndReplay recovers from cause, a 401 on sid: it logs in again (see
 // handleAuthRetry) and calls replay with the session that results.
 func (c *Client) reauthAndReplay(ctx context.Context, sid string, cause error, replay func(sid string) error) error {
-	newSID, err := c.handleAuthRetry(ctx, sid, cause, true)
+	newSID, err := c.handleAuthRetry(ctx, sid, cause, abandonedLimit)
 	if err != nil {
 		return err
 	}
@@ -149,10 +150,13 @@ func (c *Client) reauthAndReplay(ctx context.Context, sid string, cause error, r
 // each restart makes one record, and a run of configuration changes would
 // otherwise reach the limit with no seat taken.
 //
-// capped is false only for the probe that waits out a restart this server
-// asked for. Every session from before the restart is gone by then, so the
-// old one is neither recorded nor allowed to stop the login the probe needs.
-func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error, capped bool) (string, error) {
+// limit is how many records may stand once the old session's is added. It is
+// abandonedLimit, except for the probe that waits out a restart this server
+// asked for, which gets one more: behind a proxy that rewrites error pages,
+// the restart ended the probe's session, and the probe must log in to see FTL
+// come back. Only one more, so a proxy that refuses the probe itself cannot
+// take a seat on every poll.
+func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error, limit int) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -173,7 +177,7 @@ func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if !ended && capped && !c.reserveAbandoned(c.sidIssued, time.Now()) {
+		if !ended && !c.reserveAbandoned(c.sidIssued, time.Now(), limit) {
 			return "", cause
 		}
 	}
@@ -192,12 +196,11 @@ func (c *Client) handleAuthRetry(ctx context.Context, oldSID string, cause error
 type abandonedSession struct{ issued, at time.Time }
 
 // reserveAbandoned records a session issued at issued that is about to be
-// left live on Pi-hole, and reports false, recording nothing, when
-// abandonedLimit records already fall within abandonedWindow of now. Caller
-// holds c.mu.
-func (c *Client) reserveAbandoned(issued, now time.Time) bool {
+// left live on Pi-hole, and reports false, recording nothing, when limit
+// records already fall within abandonedWindow of now. Caller holds c.mu.
+func (c *Client) reserveAbandoned(issued, now time.Time, limit int) bool {
 	c.abandoned = slices.DeleteFunc(c.abandoned, func(s abandonedSession) bool { return now.Sub(s.at) >= abandonedWindow })
-	if len(c.abandoned) >= abandonedLimit {
+	if len(c.abandoned) >= limit {
 		return false
 	}
 	c.abandoned = append(c.abandoned, abandonedSession{issued: issued, at: now})

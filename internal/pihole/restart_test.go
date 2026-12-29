@@ -260,3 +260,27 @@ func TestDetailedConfigItem_MatchesKeysAsFTLDoes(t *testing.T) {
 func msSince(start time.Time) float64 {
 	return float64(time.Since(start)) / float64(time.Millisecond)
 }
+
+// TestAwaitRestart_AReplyWithoutUptimeIsNotARestart: a reply with no uptime,
+// such as a proxy's {} in place of FTL's, used to read as zero uptime, so the
+// wait reported a restart that had not happened and dropped the records of
+// sessions that were still live.
+func TestAwaitRestart_AReplyWithoutUptimeIsNotARestart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth" {
+			writeJSON(w, authResponse{Session: sessionInfo{Valid: true, SID: "s"}})
+			return
+		}
+		writeJSON(w, map[string]any{"ftl": map[string]any{}})
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "test", WithRetry(0, time.Second), WithRestartWait(300*time.Millisecond))
+	c.abandoned = []abandonedSession{{issued: time.Now().Add(-time.Minute), at: time.Now()}}
+
+	if err := c.AwaitRestart(context.Background(), time.Now()); err == nil {
+		t.Fatal("AwaitRestart = nil, want a reply without uptime refused")
+	}
+	if len(c.abandoned) != 1 {
+		t.Errorf("%d records left, want the one from before kept", len(c.abandoned))
+	}
+}
