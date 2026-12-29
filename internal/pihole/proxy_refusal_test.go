@@ -350,3 +350,74 @@ func TestHandleAuthRetry_EndedContextKeepsTheSession(t *testing.T) {
 		t.Errorf("%d requests sent on an ended context", n)
 	}
 }
+
+// TestClient_NotPiHolesReplyIsNotSuccess: a redirect status without a
+// Location, or a web page, is something in front of Pi-hole answering. Both
+// used to pass for success, so a deletion that never reached Pi-hole was
+// reported done.
+func TestClient_NotPiHolesReplyIsNotSuccess(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply func(w http.ResponseWriter)
+		check func(err error) bool
+	}{
+		"redirect without a Location": {
+			reply: func(w http.ResponseWriter) { w.WriteHeader(http.StatusFound) },
+			check: func(err error) bool { var e *RedirectError; return errors.As(err, &e) },
+		},
+		"sign-in page with 200": {
+			reply: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
+			},
+			check: func(err error) bool { var e *WebPageError; return errors.As(err, &e) && e.Status == http.StatusOK },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/auth" {
+					writeJSON(w, authResponse{Session: sessionInfo{Valid: true, SID: "sid-1"}})
+					return
+				}
+				tc.reply(w)
+			}))
+			defer srv.Close()
+			c := New(srv.URL, "test", WithRetry(0, time.Second))
+
+			for call, do := range map[string]func() error{
+				"Delete": func() error { return c.Delete(context.Background(), "/domains/deny/exact/ads.example") },
+				"DoStream": func() error {
+					resp, err := c.DoStream(context.Background(), http.MethodPost, "/action/gravity", nil)
+					if err == nil {
+						_ = resp.Body.Close()
+					}
+					return err
+				},
+			} {
+				if err := do(); !tc.check(err) {
+					t.Errorf("%s: err = %T %v, want it refused as not Pi-hole's reply", call, err, err)
+				}
+			}
+		})
+	}
+}
+
+// TestClient_SignInPageAtLogin: a proxy that serves its sign-in page for the
+// login is reported as such, with the advice for proxy credentials.
+func TestClient_SignInPageAtLogin(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html>Sign in</html>"))
+	}))
+	defer srv.Close()
+
+	err := New(srv.URL, "test", WithRetry(0, time.Second)).Get(context.Background(), "/info/version", nil)
+	var page *WebPageError
+	if !errors.As(err, &page) {
+		t.Fatalf("err = %T %v, want a WebPageError", err, err)
+	}
+	for _, want := range []string{"web page", "not Pi-hole's API", "PIHOLE_CUSTOM_HEADERS"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+}

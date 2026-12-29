@@ -354,8 +354,15 @@ func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 	}{
 		{"https upgrade", "https://pi.lan/api/auth",
 			[]string{"redirects from http to https", "set PIHOLE_URL to https://pi.lan,", "unencrypted"}},
-		{"path prefix", "https://proxy.lan/pihole/api/auth?x=1",
-			[]string{"redirected to https://proxy.lan/pihole/api/auth;", "set PIHOLE_URL to https://proxy.lan/pihole,"}},
+		{"path prefix on another host", "https://proxy.lan/pihole/api/auth?x=1",
+			[]string{"redirected to https://proxy.lan/pihole/api/auth, on another host", "If that is your Pi-hole",
+				"set PIHOLE_URL to https://proxy.lan/pihole,", "check first"}},
+		{"path prefix on the same host", "http://pi.lan/pihole/api/auth",
+			[]string{"redirected to http://pi.lan/pihole/api/auth;", "set PIHOLE_URL to http://pi.lan/pihole,"}},
+		// An address with no // parses as opaque text, which User does not
+		// cover, so its credentials would be printed.
+		{"malformed with credentials", "http:user:hunter2@pi.lan/api/auth", []string{"could not be read"}},
+		{"not http", "mailto:admin@pi.lan", []string{"could not be read"}},
 		{"sign-in page", "https://sso.lan/login?rd=pi.lan",
 			[]string{"redirected to https://sso.lan/login,", "not Pi-hole's API", "sign-in page",
 				"user:password in PIHOLE_URL", "PIHOLE_CUSTOM_HEADERS"}},
@@ -371,6 +378,9 @@ func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 				if !strings.Contains(msg, w) {
 					t.Errorf("message %q lacks %q", msg, w)
 				}
+			}
+			if strings.Contains(msg, "hunter2") {
+				t.Errorf("message %q shows the redirect's credentials", msg)
 			}
 		})
 	}

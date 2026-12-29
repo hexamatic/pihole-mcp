@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -126,7 +127,15 @@ type RedirectError struct {
 	// Upgrade is set when the redirect moves the same host from http to
 	// https, as a proxy's automatic HTTPS does.
 	Upgrade bool
+	// OtherHost is set when Location is on another host than the request.
+	OtherHost bool
 }
+
+// proxyCredentialsAdvice ends the errors for a reply that an authenticating
+// proxy in front of Pi-hole gave instead of Pi-hole.
+const proxyCredentialsAdvice = "give this server credentials the proxy accepts instead: user:password in PIHOLE_URL " +
+	"for HTTP Basic, or PIHOLE_CUSTOM_HEADERS for anything else, such as a Cloudflare Access service token " +
+	"(PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance)"
 
 func (e *RedirectError) Error() string {
 	const follow = "this server does not follow redirects"
@@ -137,16 +146,39 @@ func (e *RedirectError) Error() string {
 	case e.Upgrade:
 		return fmt.Sprintf("pi-hole's address redirects from http to https; set PIHOLE_URL to %s, since %s. "+
 			"Until then every request, the login included, goes out unencrypted before it is redirected", e.Base, follow)
+	case e.Base != "" && e.OtherHost:
+		// Every login sends the password, and every request the custom
+		// headers, to PIHOLE_URL, so another host must not be taken on trust.
+		return fmt.Sprintf("pi-hole's address redirected to %s, on another host. If that is your Pi-hole, set "+
+			"PIHOLE_URL to %s, since %s; check first, because the Pi-hole password and any custom headers "+
+			"go to PIHOLE_URL with every login", e.Location, e.Base, follow)
 	case e.Base != "":
 		return fmt.Sprintf("pi-hole's address redirected to %s; set PIHOLE_URL to %s, since %s", e.Location, e.Base, follow)
 	default:
 		return fmt.Sprintf("pi-hole's address redirected to %s, which is not Pi-hole's API: probably a sign-in page "+
 			"or another service in front of it. This server needs the API itself, and %s, "+
 			"so set PIHOLE_URL to an address that reaches Pi-hole without redirecting. If an authenticating proxy "+
-			"sent it there, give this server credentials the proxy accepts instead: user:password in PIHOLE_URL "+
-			"for HTTP Basic, or PIHOLE_CUSTOM_HEADERS for anything else, such as a Cloudflare Access service token "+
-			"(PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance)", e.Location, follow)
+			"sent it there, %s", e.Location, follow, proxyCredentialsAdvice)
 	}
+}
+
+// WebPageError is returned when the reply is a web page. Pi-hole's API never
+// answers with HTML, so a page is something in front of it answering instead,
+// most often an authenticating proxy's sign-in page served without a
+// redirect. Reading it as Pi-hole's reply reported success for a change that
+// never reached Pi-hole, and a gravity rebuild that never started.
+type WebPageError struct{ Status int }
+
+func (e *WebPageError) Error() string {
+	return fmt.Sprintf("pi-hole's address answered with a web page (HTTP %d), which is not Pi-hole's API: probably "+
+		"a sign-in page or another service in front of it. Set PIHOLE_URL to an address that reaches Pi-hole's API, "+
+		"or, if an authenticating proxy served the page, %s", e.Status, proxyCredentialsAdvice)
+}
+
+// isWebPage reports whether a reply's Content-Type is HTML.
+func isWebPage(h http.Header) bool {
+	mediaType, _, err := mime.ParseMediaType(h.Get("Content-Type"))
+	return err == nil && (mediaType == "text/html" || mediaType == "application/xhtml+xml")
 }
 
 // newRedirectError describes a redirect from the request URL from to loc,
@@ -154,7 +186,10 @@ func (e *RedirectError) Error() string {
 // API root, such as "/api" or "/pihole/api", or "" when it is not known.
 func newRedirectError(from *url.URL, loc, apiRoot string) *RedirectError {
 	to, err := from.Parse(loc)
-	if err != nil {
+	// Only an http or https address with a host is shown. A malformed one,
+	// such as "http:user:secret@host", parses as opaque text that User does
+	// not cover, so printing it would print the credentials.
+	if err != nil || to.Opaque != "" || to.Host == "" || (to.Scheme != "http" && to.Scheme != "https") {
 		return &RedirectError{}
 	}
 	to.User = nil
@@ -181,6 +216,7 @@ func newRedirectError(from *url.URL, loc, apiRoot string) *RedirectError {
 		base.Path, base.RawPath = to.Path[:i], ""
 		e.Base = base.String()
 		e.Upgrade = from.Scheme == "http" && to.Scheme == "https" && strings.EqualFold(from.Hostname(), to.Hostname())
+		e.OtherHost = !strings.EqualFold(from.Hostname(), to.Hostname())
 	}
 	return e
 }
@@ -188,7 +224,9 @@ func newRedirectError(from *url.URL, loc, apiRoot string) *RedirectError {
 // noRedirectTransport turns any redirect into a *RedirectError before
 // net/http sees it. net/http parses the Location header before it consults
 // CheckRedirect, and when the header does not parse its error quotes it raw,
-// credentials and all, so refusing in CheckRedirect alone was too late.
+// credentials and all, so refusing in CheckRedirect alone was too late. A
+// redirect status without a Location used to pass through as a success, and
+// a web page comes back as a *WebPageError for the same reason.
 type noRedirectTransport struct {
 	base http.RoundTripper
 	// apiRoot is the path of the client's API root, set by New.
@@ -199,11 +237,21 @@ type noRedirectTransport struct {
 // as a *RedirectError rather than a response.
 func (t *noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
-	if err != nil || resp.StatusCode < 300 || resp.StatusCode >= 400 || resp.Header.Get("Location") == "" {
+	if err != nil {
 		return resp, err
 	}
-	_ = resp.Body.Close()
-	return nil, newRedirectError(req.URL, resp.Header.Get("Location"), t.apiRoot)
+	switch {
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		_ = resp.Body.Close()
+		if loc := resp.Header.Get("Location"); loc != "" {
+			return nil, newRedirectError(req.URL, loc, t.apiRoot)
+		}
+		return nil, &RedirectError{}
+	case resp.StatusCode < 300 && isWebPage(resp.Header):
+		_ = resp.Body.Close()
+		return nil, &WebPageError{Status: resp.StatusCode}
+	}
+	return resp, nil
 }
 
 // refuseRedirect stops the HTTP client following a redirect. Go copies the
@@ -222,17 +270,25 @@ func refuseRedirect(req *http.Request, via []*http.Request) error {
 // send performs one HTTP request. A refused redirect comes back as the bare
 // *RedirectError: net/http wraps it in a url.Error whose URL is the raw
 // Location header, credentials and all, and that error text reached tool
-// replies and -check output.
+// replies and -check output. A *WebPageError comes back bare too, so its
+// advice is not buried behind the request URL.
 func send(hc *http.Client, req *http.Request) (*http.Response, error) {
 	resp, err := hc.Do(req)
 	if err != nil {
 		var redirect *RedirectError
-		if errors.As(err, &redirect) {
-			if resp != nil {
-				_ = resp.Body.Close()
-			}
-			return nil, redirect
+		var page *WebPageError
+		switch {
+		case errors.As(err, &redirect):
+			err = redirect
+		case errors.As(err, &page):
+			err = page
+		default:
+			return resp, err
 		}
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, err
 	}
 	return resp, err
 }
