@@ -176,9 +176,14 @@ func (e *WebPageError) Error() string {
 		"or, if an authenticating proxy served the page, %s", e.Status, proxyCredentialsAdvice)
 }
 
-// isWebPage reports whether a reply's Content-Type is HTML.
-func isWebPage(h http.Header) bool {
-	mediaType, _, err := mime.ParseMediaType(h.Get("Content-Type"))
+// isWebPage reports whether a reply is an HTML page. A page needs a body:
+// FTL labels every empty reply text/html, the 204 for a deletion and for a
+// logout included (FTL v6.9.1), so a reply with none is never a page.
+func isWebPage(resp *http.Response) bool {
+	if resp.StatusCode == http.StatusNoContent || resp.ContentLength == 0 {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	return err == nil && (mediaType == "text/html" || mediaType == "application/xhtml+xml")
 }
 
@@ -248,7 +253,7 @@ func (t *noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, erro
 			return nil, newRedirectError(req.URL, loc, t.apiRoot)
 		}
 		return nil, &RedirectError{}
-	case resp.StatusCode < 300 && isWebPage(resp.Header):
+	case resp.StatusCode < 300 && isWebPage(resp):
 		_ = resp.Body.Close()
 		return nil, &WebPageError{Status: resp.StatusCode}
 	}

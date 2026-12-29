@@ -459,3 +459,39 @@ func TestClient_LoginKeepsAProxysTextOut(t *testing.T) {
 		t.Errorf("err = %v, want the proxy's text left out", err)
 	}
 }
+
+// TestClient_FTLsEmptyRepliesAreNotPages: FTL v6.9.1 sends Content-Type
+// text/html with every empty reply, the 204 for a deletion and for a logout
+// included (captured from pihole/pihole:2026.12.0 on 29 December 2026). A
+// page needs a body, so these are Pi-hole's success, and the logout counts as
+// confirmed.
+func TestClient_FTLsEmptyRepliesAreNotPages(t *testing.T) {
+	var logouts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth":
+			writeJSON(w, authResponse{Session: sessionInfo{Valid: true, SID: "sid-1"}})
+		case r.Method == http.MethodDelete:
+			if r.URL.Path == "/api/auth" {
+				logouts.Add(1)
+			}
+			w.Header().Set("Content-Type", "text/html")
+			w.Header().Set("Content-Length", "0")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "test", WithRetry(0, time.Second))
+
+	if err := c.Delete(context.Background(), "/domains/deny/exact/ads.example"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if ended, err := c.logout(context.Background(), "sid-1"); err != nil || !ended {
+		t.Errorf("logout = %v, %v; want FTL's 204 taken as the session ended", ended, err)
+	}
+	if n := logouts.Load(); n != 1 {
+		t.Errorf("logouts = %d, want 1", n)
+	}
+}
