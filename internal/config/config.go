@@ -455,12 +455,13 @@ func loadCustomHeaders(prefix string) (http.Header, string, error) {
 
 	header := http.Header{}
 	firstLine := map[string]int{}
-	for i, line := range strings.Split(raw, "\n") {
+	for i, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
 		n := i + 1
-		// Only spaces, tabs and the CR of a CRLF line end are trimmed. Any
-		// other control character at either end stays, for the check below
-		// to refuse, rather than being dropped from the value without a word.
-		line = strings.Trim(line, " \t\r")
+		// Only spaces and tabs are trimmed. Any control character at either
+		// end, a CR that is not part of a CRLF line end included, stays for
+		// the check below to refuse, rather than being dropped from the value
+		// without a word.
+		line = strings.Trim(line, " \t")
 		if line == "" {
 			continue
 		}

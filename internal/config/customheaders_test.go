@@ -376,6 +376,8 @@ func TestLoad_CustomHeadersRejectsControlCharAtEdge(t *testing.T) {
 		"trailing vertical tab":           "X-A: abc\v",
 		"vertical tab before a separator": `X-A: abc` + "\v" + `\nX-B: def`,
 		"leading form feed":               "X-A: \fabc",
+		"second CR before a line end":     "X-A: abc\r\r\nX-B: def",
+		"bare CR at the end":              "X-A: abc\r",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("PIHOLE_URL", "http://localhost:8081")
