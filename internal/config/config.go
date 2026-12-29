@@ -435,35 +435,38 @@ func loadCustomHeaders(prefix string) (http.Header, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q could not be read: %w", prefix, path, err)
 		}
-		raw = string(content)
+		// Windows Notepad starts a UTF-8 file with a byte-order mark, which
+		// would otherwise be read as part of the first header's name.
+		raw = strings.TrimPrefix(string(content), "\ufeff")
 		source = prefix + "_CUSTOM_HEADERS_FILE"
 		if strings.TrimSpace(raw) == "" {
 			return nil, "", fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q is empty; write the headers to it or unset the variable", prefix, path)
 		}
 	case inlineSet:
-		raw = inline
+		// In the variable, the two characters \n also end a line, for the
+		// places a setting takes a single line: an MCP Registry install form,
+		// docker --env-file, systemd. The file is read as written, so a value
+		// that contains a backslash followed by n goes there.
+		raw = strings.ReplaceAll(inline, `\n`, "\n")
 		source = prefix + "_CUSTOM_HEADERS"
 	default:
 		return nil, "", nil
 	}
 
-	// The two characters \n also end a line, for the places a setting takes a
-	// single line: an MCP Registry install form, docker --env-file, systemd.
-	// Nothing a proxy reads contains a backslash (cookie values and tokens
-	// exclude it), so no real value is split by this.
-	raw = strings.ReplaceAll(raw, `\n`, "\n")
-
 	header := http.Header{}
 	firstLine := map[string]int{}
 	for i, line := range strings.Split(raw, "\n") {
 		n := i + 1
-		line = strings.TrimSpace(line)
+		// Only spaces, tabs and the CR of a CRLF line end are trimmed. Any
+		// other control character at either end stays, for the check below
+		// to refuse, rather than being dropped from the value without a word.
+		line = strings.Trim(line, " \t\r")
 		if line == "" {
 			continue
 		}
 		name, value, found := strings.Cut(line, ":")
-		name = strings.TrimSpace(name)
-		value = strings.TrimSpace(value)
+		name = strings.Trim(name, " \t")
+		value = strings.Trim(value, " \t")
 		if !found || name == "" {
 			return nil, "", fmt.Errorf("%s line %d is not a \"Name: value\" pair", source, n)
 		}

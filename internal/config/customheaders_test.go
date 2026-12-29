@@ -322,3 +322,68 @@ func TestLoad_CustomHeadersLiteralBackslashN(t *testing.T) {
 }
 
 func contains(s, substr string) bool { return strings.Contains(s, substr) }
+
+// TestLoad_CustomHeadersFileKeepsBackslashN: a file takes real line breaks, so
+// it is read as written, and a value with a backslash followed by n, such as a
+// DOMAIN\name account, reaches the proxy whole.
+func TestLoad_CustomHeadersFileKeepsBackslashN(t *testing.T) {
+	t.Setenv("PIHOLE_URL", "http://localhost:8081")
+	t.Setenv("PIHOLE_PASSWORD", "test")
+	path := filepath.Join(t.TempDir(), "headers.txt")
+	if err := os.WriteFile(path, []byte(`X-Proxy-User: CORP\naomi`+"\nX-Tenant: homelab\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PIHOLE_CUSTOM_HEADERS_FILE", path)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	h := cfg.Instances[0].CustomHeaders
+	if got := h.Get("X-Proxy-User"); got != `CORP\naomi` {
+		t.Errorf("X-Proxy-User = %q, want CORP\\naomi as written", got)
+	}
+	if len(h) != 2 {
+		t.Errorf("headers = %v, want exactly two", h)
+	}
+}
+
+// TestLoad_CustomHeadersFileWithBOM: Windows Notepad starts a UTF-8 file with
+// a byte-order mark, which is not part of the first header's name.
+func TestLoad_CustomHeadersFileWithBOM(t *testing.T) {
+	t.Setenv("PIHOLE_URL", "http://localhost:8081")
+	t.Setenv("PIHOLE_PASSWORD", "test")
+	path := filepath.Join(t.TempDir(), "headers.txt")
+	if err := os.WriteFile(path, []byte("\ufeffCF-Access-Client-Id: id\r\nCF-Access-Client-Secret: secret\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PIHOLE_CUSTOM_HEADERS_FILE", path)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := cfg.Instances[0].CustomHeaders.Get("CF-Access-Client-Id"); got != "id" {
+		t.Errorf("CF-Access-Client-Id = %q, want id", got)
+	}
+}
+
+// TestLoad_CustomHeadersRejectsControlCharAtEdge: only spaces, tabs and a
+// CRLF's CR are trimmed, so a control character at either end of a value is
+// refused like one in the middle, not dropped from the value unseen.
+func TestLoad_CustomHeadersRejectsControlCharAtEdge(t *testing.T) {
+	for name, raw := range map[string]string{
+		"trailing vertical tab":           "X-A: abc\v",
+		"vertical tab before a separator": `X-A: abc` + "\v" + `\nX-B: def`,
+		"leading form feed":               "X-A: \fabc",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("PIHOLE_URL", "http://localhost:8081")
+			t.Setenv("PIHOLE_PASSWORD", "test")
+			t.Setenv("PIHOLE_CUSTOM_HEADERS", raw)
+			if _, err := Load(); err == nil || !contains(err.Error(), "control character") {
+				t.Errorf("err = %v, want the control-character error", err)
+			}
+		})
+	}
+}

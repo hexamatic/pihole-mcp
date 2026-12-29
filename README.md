@@ -211,7 +211,7 @@ Percent-encode any `/`, `?`, `#` or `@` in the password. The server hides the pa
 }
 ```
 
-Write one `Name: value` pair per line. Where a setting takes a single line, such as a registry install form or `docker --env-file`, separate the pairs with the two characters `\n` instead. Only the first colon separates the name from the value, so a value may hold colons and semicolons, as a cookie does. To keep the values out of the configuration altogether, put the lines in a file and set `PIHOLE_CUSTOM_HEADERS_FILE` to its path, for example a mounted Docker secret. A numbered instance reads `PIHOLE_<n>_CUSTOM_HEADERS` or `PIHOLE_<n>_CUSTOM_HEADERS_FILE`.
+Write one `Name: value` pair per line. Where a setting takes a single line, such as a registry install form or `docker --env-file`, separate the pairs with the two characters `\n` instead. Only the first colon separates the name from the value, so a value may hold colons and semicolons, as a cookie does. To keep the values out of the configuration altogether, put the lines in a file and set `PIHOLE_CUSTOM_HEADERS_FILE` to its path, for example a mounted Docker secret. The file is read as written, with real line breaks only, so a value that contains a backslash followed by `n` belongs there. A numbered instance reads `PIHOLE_<n>_CUSTOM_HEADERS` or `PIHOLE_<n>_CUSTOM_HEADERS_FILE`.
 
 The server checks the headers at startup and refuses, naming the variable and the line but never the value:
 
