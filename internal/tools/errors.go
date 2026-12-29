@@ -48,7 +48,9 @@ func toolErrorText(action string, err error) string {
 		msg += fmt.Sprintf(": %v. The request was sent but no reply came back, so Pi-hole may already have made "+
 			"this change. Check its current state with the matching list or get tool before trying again.", uncertainErr.Err)
 	case errors.As(err, &authErr):
-		msg += fmt.Sprintf(": %s. Check PIHOLE_PASSWORD or use an application password.", authErr.Message)
+		msg += fmt.Sprintf(": %s. %s", authErr.Message, RefusalHint(err))
+	case errors.As(err, &forbiddenErr) && forbiddenErr.NotFromPiHole:
+		msg += fmt.Sprintf(": %s. %s", forbiddenErr.Message, RefusalHint(err))
 	case errors.As(err, &forbiddenErr) && forbiddenErr.SessionsRestricted():
 		msg += fmt.Sprintf(": %s. From FTL v6.9 Pi-hole lets only an admin password list or end API "+
 			"sessions, or an application password while webserver.api.app_sudo is true; the password this "+
@@ -133,6 +135,36 @@ func TransportHint(err error) string {
 
 	case isMissingScheme(err):
 		return "PIHOLE_URL is missing its scheme. It must start with http:// or https://, for example http://192.168.1.2."
+	}
+	return ""
+}
+
+// RefusalHint returns the fix for a request refused for want of credentials,
+// by Pi-hole or by something in front of it, or "" for any other error.
+//
+// The two need different advice. Pi-hole's own 401 means its password is
+// wrong. A 401 or 403 without Pi-hole's reply format was answered by
+// something in front of it: usually an authenticating proxy refusing this
+// server, which only credentials the proxy accepts get past, but sometimes a
+// proxy that puts its own page in place of every error, Pi-hole's refusal of
+// the password included. Exported for -check, as TransportHint is, so both
+// surfaces give the same advice.
+func RefusalHint(err error) string {
+	var authErr *pihole.AuthError
+	var forbiddenErr *pihole.ForbiddenError
+	switch {
+	case errors.As(err, &authErr) && authErr.NotFromPiHole,
+		errors.As(err, &forbiddenErr) && forbiddenErr.NotFromPiHole:
+		return "The reply was not in Pi-hole's API format, so something in front of Pi-hole answered for it. " +
+			"Usually that is an authenticating proxy refusing this server: give it credentials the proxy accepts, " +
+			"user:password in PIHOLE_URL for HTTP Basic or PIHOLE_CUSTOM_HEADERS for anything else, such as a " +
+			"Cloudflare Access service token (PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance), " +
+			"and if they are already set, check the proxy still accepts them, since a service token or app password " +
+			"can expire or be revoked. A proxy that replaces error pages with its own hides Pi-hole's refusal the " +
+			"same way, so if the proxy is not the cause, check PIHOLE_PASSWORD (PIHOLE_<n>_PASSWORD for a numbered " +
+			"instance) too."
+	case errors.As(err, &authErr):
+		return "Check PIHOLE_PASSWORD (PIHOLE_<n>_PASSWORD for a numbered instance), or use an application password."
 	}
 	return ""
 }

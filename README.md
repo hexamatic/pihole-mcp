@@ -216,7 +216,7 @@ Write one `Name: value` pair per line. Where a setting takes a single line, such
 The server checks the headers at startup and refuses, naming the variable and the line but never the value:
 
 - a line that is not `Name: value`, a header given twice, or one with nothing after the colon (usually a shell variable that was not set);
-- the headers it manages itself: `Host`, `Content-Length`, `Connection`, `Content-Type`, `Transfer-Encoding`, `Upgrade`, `Accept-Encoding`, `Idempotency-Key`, `X-Idempotency-Key` and `X-FTL-SID`;
+- the headers it manages itself: `Host`, `Content-Length`, `Connection`, `Content-Type`, `Transfer-Encoding`, `Upgrade`, `Trailer`, `Keep-Alive`, `Proxy-Connection`, `Accept-Encoding`, `Idempotency-Key`, `X-Idempotency-Key` and `X-FTL-SID`;
 - an `Authorization` header when `PIHOLE_URL` already carries credentials, because the header would replace them.
 
 `pihole-mcp -check` lists the header names it read for each instance, without their values.
@@ -816,6 +816,10 @@ Retrying will not help, so pihole-mcp does not: it reports the problem instead o
 ### Authentication fails with a correct password
 
 Pi-hole rate-limits repeated failed logins, and the limiter does not distinguish between "wrong password" and "the password you just fixed". Wait a few seconds and try again. If it persists, confirm you are using the admin password or an [application password](https://docs.pi-hole.net/api/auth/), not the web interface's TOTP code.
+
+### "The reply was not in Pi-hole's API format"
+
+A 401 or 403 came back without Pi-hole's reply format, so something in front of Pi-hole answered for it. Usually that is an authenticating proxy refusing the server: give it credentials the proxy accepts, as [Behind an authenticating proxy](#behind-an-authenticating-proxy) describes, or, if they are already set, check the proxy still accepts them, since a service token or app password can expire or be revoked. A proxy that replaces error pages with its own, such as Traefik's `errors` middleware, hides Pi-hole's own refusal of the password the same way, so if the proxy is not the cause, check `PIHOLE_PASSWORD` (`PIHOLE_<n>_PASSWORD` for a numbered instance) too. A session refused part way through is logged out before the server logs in again, so a proxy that refuses now and then does not fill Pi-hole's session pool.
 
 ### "redirected to …, which is not Pi-hole's API"
 

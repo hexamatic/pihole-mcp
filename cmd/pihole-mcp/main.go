@@ -176,8 +176,10 @@ func runCheck(out io.Writer) bool {
 		var ver pihole.VersionInfo
 		if err := client.Get(context.Background(), "/info/version", &ver); err != nil {
 			say("FAIL  %s (%s)\n      %v\n", ic.Name, config.RedactURL(ic.URL), err)
-			if hint := tools.TransportHint(err); hint != "" {
-				say("      %s\n", hint)
+			for _, hint := range []string{tools.TransportHint(err), tools.RefusalHint(err)} {
+				if hint != "" {
+					say("      %s\n", hint)
+				}
 			}
 			say("%s", headers)
 			ok = false

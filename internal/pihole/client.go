@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +39,11 @@ type Client struct {
 	locks keyedMutex
 	mu    sync.RWMutex
 	sid   string
+	// sidIssued is when sid was issued. Guarded by mu.
+	sidIssued time.Time
+	// abandoned records the sessions left live on Pi-hole after an
+	// unconfirmed logout (see reserveAbandoned). Guarded by mu.
+	abandoned []abandonedSession
 }
 
 // Option configures the Pi-hole client.
@@ -122,7 +130,18 @@ type RedirectError struct {
 	// Upgrade is set when the redirect moves the same host from http to
 	// https, as a proxy's automatic HTTPS does.
 	Upgrade bool
+	// Downgrade is set when the redirect moves from https to http.
+	Downgrade bool
+	// OtherOrigin is set when Location is on another host, or on another
+	// port of the same host, than the request.
+	OtherOrigin bool
 }
+
+// proxyCredentialsAdvice ends the errors for a reply that an authenticating
+// proxy in front of Pi-hole gave instead of Pi-hole.
+const proxyCredentialsAdvice = "give this server credentials the proxy accepts instead: user:password in PIHOLE_URL " +
+	"for HTTP Basic, or PIHOLE_CUSTOM_HEADERS for anything else, such as a Cloudflare Access service token " +
+	"(PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance)"
 
 func (e *RedirectError) Error() string {
 	const follow = "this server does not follow redirects"
@@ -133,16 +152,55 @@ func (e *RedirectError) Error() string {
 	case e.Upgrade:
 		return fmt.Sprintf("pi-hole's address redirects from http to https; set PIHOLE_URL to %s, since %s. "+
 			"Until then every request, the login included, goes out unencrypted before it is redirected", e.Base, follow)
+	case e.Base != "" && e.Downgrade:
+		return fmt.Sprintf("pi-hole's address redirected from https to http, to %s, and %s. Setting PIHOLE_URL "+
+			"to %s would send the Pi-hole password and any custom headers unencrypted, so find out why the https "+
+			"address redirects before you do", e.Location, follow, e.Base)
+	case e.Base != "" && e.OtherOrigin:
+		// Every login sends the password, and every request the custom
+		// headers, to PIHOLE_URL, so another origin must not be taken on trust.
+		return fmt.Sprintf("pi-hole's address redirected to %s, on another host or port. If that is your Pi-hole, "+
+			"set PIHOLE_URL to %s, since %s; check first, because the Pi-hole password and any custom headers "+
+			"go to PIHOLE_URL with every login", e.Location, e.Base, follow)
 	case e.Base != "":
 		return fmt.Sprintf("pi-hole's address redirected to %s; set PIHOLE_URL to %s, since %s", e.Location, e.Base, follow)
 	default:
 		return fmt.Sprintf("pi-hole's address redirected to %s, which is not Pi-hole's API: probably a sign-in page "+
 			"or another service in front of it. This server needs the API itself, and %s, "+
 			"so set PIHOLE_URL to an address that reaches Pi-hole without redirecting. If an authenticating proxy "+
-			"sent it there, give this server credentials the proxy accepts instead: user:password in PIHOLE_URL "+
-			"for HTTP Basic, or PIHOLE_CUSTOM_HEADERS for anything else, such as a Cloudflare Access service token "+
-			"(PIHOLE_<n>_URL or PIHOLE_<n>_CUSTOM_HEADERS for a numbered instance)", e.Location, follow)
+			"sent it there, %s", e.Location, follow, proxyCredentialsAdvice)
 	}
+}
+
+// WebPageError is returned when the reply is a web page. Pi-hole's API never
+// answers with HTML, so a page is something in front of it answering instead,
+// most often an authenticating proxy's sign-in page served without a
+// redirect. Reading it as Pi-hole's reply reported success for a change that
+// never reached Pi-hole, and a gravity rebuild that never started.
+type WebPageError struct{ Status int }
+
+func (e *WebPageError) Error() string {
+	return fmt.Sprintf("pi-hole's address answered with a web page (HTTP %d), which is not Pi-hole's API: probably "+
+		"a sign-in page or another service in front of it. Set PIHOLE_URL to an address that reaches Pi-hole's API, "+
+		"or, if an authenticating proxy served the page, %s", e.Status, proxyCredentialsAdvice)
+}
+
+// isWebPage reports whether a reply is labelled as an HTML page. FTL labels
+// its 204, for a deletion or a logout, text/html (FTL v6.9.1), so a 204 is
+// never one. Any other success labelled HTML is, even an empty one: FTL
+// answers every other request with JSON, a stream or a file.
+func isWebPage(resp *http.Response) bool {
+	if resp.StatusCode == http.StatusNoContent {
+		return false
+	}
+	contentType := resp.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		// "text/html; charset" fails to parse, and is a page all the same.
+		before, _, _ := strings.Cut(contentType, ";")
+		mediaType = strings.ToLower(strings.TrimSpace(before))
+	}
+	return mediaType == "text/html" || mediaType == "application/xhtml+xml"
 }
 
 // newRedirectError describes a redirect from the request URL from to loc,
@@ -150,7 +208,10 @@ func (e *RedirectError) Error() string {
 // API root, such as "/api" or "/pihole/api", or "" when it is not known.
 func newRedirectError(from *url.URL, loc, apiRoot string) *RedirectError {
 	to, err := from.Parse(loc)
-	if err != nil {
+	// Only an http or https address with a host is shown. A malformed one,
+	// such as "http:user:secret@host", parses as opaque text that User does
+	// not cover, so printing it would print the credentials.
+	if err != nil || to.Opaque != "" || to.Host == "" || (to.Scheme != "http" && to.Scheme != "https") {
 		return &RedirectError{}
 	}
 	to.User = nil
@@ -176,15 +237,37 @@ func newRedirectError(from *url.URL, loc, apiRoot string) *RedirectError {
 		base := *to
 		base.Path, base.RawPath = to.Path[:i], ""
 		e.Base = base.String()
-		e.Upgrade = from.Scheme == "http" && to.Scheme == "https" && strings.EqualFold(from.Hostname(), to.Hostname())
+		sameHost := strings.EqualFold(from.Hostname(), to.Hostname())
+		// A move to https is an upgrade when it keeps the port, as a server
+		// does for plain http sent to its TLS port, or goes from http's usual
+		// port to https's. To any other port it may be another service on the
+		// same host.
+		fromPort, toPort := effectivePort(from), effectivePort(to)
+		e.Upgrade = from.Scheme == "http" && to.Scheme == "https" && sameHost &&
+			(fromPort == toPort || (fromPort == "80" && toPort == "443"))
+		e.Downgrade = from.Scheme == "https" && to.Scheme == "http"
+		e.OtherOrigin = !sameHost || (!e.Upgrade && fromPort != toPort)
 	}
 	return e
+}
+
+// effectivePort is u's port, or its scheme's default when it names none.
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 // noRedirectTransport turns any redirect into a *RedirectError before
 // net/http sees it. net/http parses the Location header before it consults
 // CheckRedirect, and when the header does not parse its error quotes it raw,
-// credentials and all, so refusing in CheckRedirect alone was too late.
+// credentials and all, so refusing in CheckRedirect alone was too late. A
+// redirect status without a Location used to pass through as a success, and
+// a web page comes back as a *WebPageError for the same reason.
 type noRedirectTransport struct {
 	base http.RoundTripper
 	// apiRoot is the path of the client's API root, set by New.
@@ -195,11 +278,21 @@ type noRedirectTransport struct {
 // as a *RedirectError rather than a response.
 func (t *noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
-	if err != nil || resp.StatusCode < 300 || resp.StatusCode >= 400 || resp.Header.Get("Location") == "" {
+	if err != nil {
 		return resp, err
 	}
-	_ = resp.Body.Close()
-	return nil, newRedirectError(req.URL, resp.Header.Get("Location"), t.apiRoot)
+	switch {
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		_ = resp.Body.Close()
+		if loc := resp.Header.Get("Location"); loc != "" {
+			return nil, newRedirectError(req.URL, loc, t.apiRoot)
+		}
+		return nil, &RedirectError{}
+	case resp.StatusCode < 300 && isWebPage(resp):
+		_ = resp.Body.Close()
+		return nil, &WebPageError{Status: resp.StatusCode}
+	}
+	return resp, nil
 }
 
 // refuseRedirect stops the HTTP client following a redirect. Go copies the
@@ -218,17 +311,25 @@ func refuseRedirect(req *http.Request, via []*http.Request) error {
 // send performs one HTTP request. A refused redirect comes back as the bare
 // *RedirectError: net/http wraps it in a url.Error whose URL is the raw
 // Location header, credentials and all, and that error text reached tool
-// replies and -check output.
+// replies and -check output. A *WebPageError comes back bare too, so its
+// advice is not buried behind the request URL.
 func send(hc *http.Client, req *http.Request) (*http.Response, error) {
 	resp, err := hc.Do(req)
 	if err != nil {
 		var redirect *RedirectError
-		if errors.As(err, &redirect) {
-			if resp != nil {
-				_ = resp.Body.Close()
-			}
-			return nil, redirect
+		var page *WebPageError
+		switch {
+		case errors.As(err, &redirect):
+			err = redirect
+		case errors.As(err, &page):
+			err = page
+		default:
+			return resp, err
 		}
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, err
 	}
 	return resp, err
 }
@@ -294,12 +395,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, result any) 
 			return err
 		}
 
-		newSID, retryErr := c.handleAuthRetry(ctx, sid)
-		if retryErr != nil {
-			return retryErr
-		}
-
-		return c.doRequest(ctx, method, path, newSID, body, result)
+		return c.reauthAndReplay(ctx, sid, err, func(sid string) error {
+			return c.doRequest(ctx, method, path, sid, body, result)
+		})
 	})
 }
 
@@ -363,11 +461,9 @@ func (c *Client) PostMultipartReader(ctx context.Context, path, name string, fil
 		if !errors.As(err, &authErr) {
 			return err
 		}
-		newSID, err := c.handleAuthRetry(ctx, sid)
-		if err != nil {
-			return err
-		}
-		return c.sendMultipart(ctx, path, newSID, body, contentType, result)
+		return c.reauthAndReplay(ctx, sid, err, func(sid string) error {
+			return c.sendMultipart(ctx, path, sid, body, contentType, result)
+		})
 	})
 	if mayHaveApplied(err, live) {
 		return &UncertainError{err}
@@ -397,7 +493,7 @@ func (c *Client) sendMultipart(ctx context.Context, path, sid string, body []byt
 	}
 
 	if resp.StatusCode >= 400 {
-		return c.parseError(resp.StatusCode, resp.Header, path, respBody)
+		return c.parseError(resp.StatusCode, resp.Header, path, respBody, sid)
 	}
 
 	if result != nil && len(respBody) > 0 {
@@ -451,25 +547,49 @@ func (c *Client) Close() {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if _, err := c.logout(context.Background(), sid); err != nil {
+		return
+	}
+
+	c.mu.Lock()
+	c.sid = ""
+	c.mu.Unlock()
+}
+
+// logoutTimeout bounds a logout, which is only ever a courtesy to Pi-hole's
+// session pool and must not hold up shutdown or a re-login for long.
+const logoutTimeout = 5 * time.Second
+
+// logout ends session sid with DELETE /api/auth. It reports whether Pi-hole
+// confirmed the session is over: FTL answers 204 when it ends one, and its
+// own 401 for one it no longer knows. Any other answer leaves that unknown,
+// a 200 included, which FTL never sends here but a proxy answering for it
+// might.
+// The error is set only when no reply came back. It does not touch c.sid, so
+// a caller may hold c.mu.
+func (c *Client) logout(ctx context.Context, sid string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, logoutTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.baseURL+"/api/auth", nil)
 	if err != nil {
-		return
+		return false, err
 	}
 	c.applyCustomHeaders(req.Header)
 	req.Header.Set("X-FTL-SID", sid)
 
 	resp, err := send(c.httpClient, req)
 	if err != nil {
-		return
+		return false, err
 	}
-	_ = resp.Body.Close()
-
-	c.mu.Lock()
-	c.sid = ""
-	c.mu.Unlock()
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNoContent {
+		return true, nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	var authErr *AuthError
+	gone := errors.As(c.parseError(resp.StatusCode, resp.Header, "/api/auth", body, sid), &authErr) && !authErr.NotFromPiHole
+	return gone, nil
 }
 
 // maxErrorBody bounds how much of an error response is read. FTL's error
@@ -519,12 +639,11 @@ func (c *Client) doRaw(ctx context.Context, hc *http.Client, method, path string
 		if !errors.As(err, &authErr) {
 			return err
 		}
-		newSID, err := c.handleAuthRetry(ctx, sid)
-		if err != nil {
-			return err
-		}
-		resp, err = c.sendRaw(ctx, hc, method, path, newSID, body) //nolint:bodyclose // returned to the caller, who closes it
-		return err
+		return c.reauthAndReplay(ctx, sid, err, func(sid string) error {
+			var replayErr error
+			resp, replayErr = c.sendRaw(ctx, hc, method, path, sid, body) //nolint:bodyclose // returned to the caller, who closes it
+			return replayErr
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -550,7 +669,7 @@ func (c *Client) sendRaw(ctx context.Context, hc *http.Client, method, path, sid
 	}
 	defer func() { _ = resp.Body.Close() }()
 	errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-	return nil, c.parseError(resp.StatusCode, resp.Header, path, errBody)
+	return nil, c.parseError(resp.StatusCode, resp.Header, path, errBody, sid)
 }
 
 // doRequest executes a single API request without auth retry logic.
@@ -578,7 +697,7 @@ func (c *Client) doRequest(ctx context.Context, method, path, sid string, body, 
 
 	// Error responses.
 	if resp.StatusCode >= 400 {
-		return c.parseError(resp.StatusCode, resp.Header, path, respBody)
+		return c.parseError(resp.StatusCode, resp.Header, path, respBody, sid)
 	}
 
 	// Success — unmarshal if result is provided.
@@ -619,8 +738,10 @@ func (c *Client) buildRequest(ctx context.Context, method, path, sid string, bod
 	return req, nil
 }
 
-// parseError converts an error response into a typed error.
-func (c *Client) parseError(statusCode int, header http.Header, path string, body []byte) error {
+// parseError converts an error response into a typed error. sid is the
+// session the request carried, "" for none, which is hidden in the text kept
+// from the reply along with every other credential the client sends.
+func (c *Client) parseError(statusCode int, header http.Header, path string, body []byte, sid string) error {
 	apiErr := &APIError{
 		StatusCode: statusCode,
 		Endpoint:   path,
@@ -630,14 +751,82 @@ func (c *Client) parseError(statusCode int, header http.Header, path string, bod
 	var errResp errorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Key != "" {
 		apiErr.Key = errResp.Error.Key
-		apiErr.Message = errResp.Error.Message
-		apiErr.Hint = errResp.Error.Hint
+		apiErr.Message = c.redact(errResp.Error.Message, sid)
+		apiErr.Hint = c.redact(errResp.Error.Hint, sid)
 	} else {
 		apiErr.Key = "unknown"
 		apiErr.Message = fmt.Sprintf("HTTP %d", statusCode)
+		apiErr.NotFromPiHole = !isSessionReply(path, body)
 	}
 
 	return classifyError(apiErr)
+}
+
+// minSecretLen is the shortest credential redact hides in place. Two
+// characters cannot be told apart from the words around them: a shorter
+// password withholds the whole text instead, and a shorter custom header
+// value, which is no credential, is left alone.
+const minSecretLen = 3
+
+// redact hides every credential this client sends in text taken from a reply:
+// the Pi-hole password, the session IDs given, the password in PIHOLE_URL
+// and the HTTP Basic token Go builds from it, and each custom header value
+// and the words in it, so a token after "Bearer" is caught on its own. A
+// proxy can echo what it was sent, in a reply shaped like Pi-hole's, and that
+// text reaches tool errors, -check output and logs.
+func (c *Client) redact(s string, sids ...string) string {
+	if s == "" {
+		return s
+	}
+	passwords := []string{c.password}
+	secrets := slices.Clone(sids)
+	if u, err := url.Parse(c.baseURL); err == nil && u.User != nil {
+		// Go sends HTTP Basic for a username alone too, with an empty password.
+		password, _ := u.User.Password()
+		passwords = append(passwords, password)
+		secrets = append(secrets, base64.StdEncoding.EncodeToString([]byte(u.User.Username()+":"+password)))
+	}
+	for _, password := range passwords {
+		// A password too short to hide without hiding the words around it
+		// takes the whole text with it, wherever it appears.
+		if password != "" && len(password) < minSecretLen && strings.Contains(s, password) {
+			return "(text withheld, as it may hold a credential)"
+		}
+	}
+	secrets = append(secrets, passwords...)
+	for _, values := range c.customHeaders {
+		for _, v := range values {
+			secrets = append(secrets, v)
+			secrets = append(secrets, strings.FieldsFunc(v, func(r rune) bool {
+				return r == ' ' || r == '\t' || r == ';' || r == ','
+			})...)
+		}
+	}
+	// Longest first, so a secret is hidden whole before a word inside it.
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	for _, secret := range secrets {
+		if len(secret) >= minSecretLen {
+			s = strings.ReplaceAll(s, secret, "xxxxx")
+		}
+	}
+	return s
+}
+
+// isSessionReply reports whether body is FTL's session object, which is how
+// it refuses a login ({"session":{"valid":false,"message":"password
+// incorrect"}}) instead of with its error envelope. Only /auth answers with
+// one, and always with valid as a boolean, so anything looser is not taken
+// as Pi-hole's.
+func isSessionReply(path string, body []byte) bool {
+	if path != "/auth" && path != "/api/auth" {
+		return false
+	}
+	var reply struct {
+		Session *struct {
+			Valid *bool `json:"valid"`
+		} `json:"session"`
+	}
+	return json.Unmarshal(body, &reply) == nil && reply.Session != nil && reply.Session.Valid != nil
 }
 
 // isAuthError checks if an error is an AuthError.

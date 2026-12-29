@@ -346,6 +346,43 @@ func TestClient_AnUnreadableRedirectDoesNotShowItsCredentials(t *testing.T) {
 	}
 }
 
+// TestRedirectError_UpgradeFromAnotherPortIsChecked: a move to https is only
+// taken for an upgrade from http's usual port. From another one, port 443 may
+// be another service, so the advice asks for a check first.
+func TestRedirectError_UpgradeFromAnotherPortIsChecked(t *testing.T) {
+	from, _ := url.Parse("http://pi.lan:8080/api/auth")
+	e := newRedirectError(from, "https://pi.lan/api/auth", "/api")
+	if e.Upgrade {
+		t.Error("a move from port 8080 to 443 was taken for an upgrade")
+	}
+	for _, want := range []string{"on another host or port", "set PIHOLE_URL to https://pi.lan,", "check first"} {
+		if !strings.Contains(e.Error(), want) {
+			t.Errorf("error %q does not contain %q", e.Error(), want)
+		}
+	}
+}
+
+// TestRedirectError_UpgradeOnTheSamePort: a move to https that keeps the port,
+// such as nginx sending plain http on its TLS port to https, is the same
+// server, and gets the upgrade advice with its warning about cleartext.
+func TestRedirectError_UpgradeOnTheSamePort(t *testing.T) {
+	for _, tc := range []struct{ from, to, base string }{
+		{"http://pi.lan:443/api/auth", "https://pi.lan/api/auth", "https://pi.lan"},
+		{"http://pi.lan:8443/api/auth", "https://pi.lan:8443/api/auth", "https://pi.lan:8443"},
+	} {
+		from, _ := url.Parse(tc.from)
+		e := newRedirectError(from, tc.to, "/api")
+		if !e.Upgrade || e.OtherOrigin {
+			t.Errorf("%s to %s: Upgrade = %v, OtherOrigin = %v; want an upgrade", tc.from, tc.to, e.Upgrade, e.OtherOrigin)
+		}
+		for _, want := range []string{"redirects from http to https", "set PIHOLE_URL to " + tc.base + ",", "unencrypted"} {
+			if !strings.Contains(e.Error(), want) {
+				t.Errorf("%s to %s: error %q does not contain %q", tc.from, tc.to, e.Error(), want)
+			}
+		}
+	}
+}
+
 func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 	from, _ := url.Parse("http://pi.lan/api/auth")
 	for _, tc := range []struct {
@@ -354,8 +391,19 @@ func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 	}{
 		{"https upgrade", "https://pi.lan/api/auth",
 			[]string{"redirects from http to https", "set PIHOLE_URL to https://pi.lan,", "unencrypted"}},
-		{"path prefix", "https://proxy.lan/pihole/api/auth?x=1",
-			[]string{"redirected to https://proxy.lan/pihole/api/auth;", "set PIHOLE_URL to https://proxy.lan/pihole,"}},
+		{"path prefix on another host", "https://proxy.lan/pihole/api/auth?x=1",
+			[]string{"redirected to https://proxy.lan/pihole/api/auth, on another host", "If that is your Pi-hole",
+				"set PIHOLE_URL to https://proxy.lan/pihole,", "check first"}},
+		{"path prefix on the same host", "http://pi.lan/pihole/api/auth",
+			[]string{"redirected to http://pi.lan/pihole/api/auth;", "set PIHOLE_URL to http://pi.lan/pihole,"}},
+		// An address with no // parses as opaque text, which User does not
+		// cover, so its credentials would be printed.
+		{"malformed with credentials", "http:user:hunter2@pi.lan/api/auth", []string{"could not be read"}},
+		{"not http", "mailto:admin@pi.lan", []string{"could not be read"}},
+		{"https on another port", "https://pi.lan:8443/api/auth",
+			[]string{"on another host or port", "set PIHOLE_URL to https://pi.lan:8443,", "check first"}},
+		{"another port on the same host", "http://pi.lan:8080/api/auth",
+			[]string{"on another host or port", "set PIHOLE_URL to http://pi.lan:8080,", "check first"}},
 		{"sign-in page", "https://sso.lan/login?rd=pi.lan",
 			[]string{"redirected to https://sso.lan/login,", "not Pi-hole's API", "sign-in page",
 				"user:password in PIHOLE_URL", "PIHOLE_CUSTOM_HEADERS"}},
@@ -372,7 +420,22 @@ func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 					t.Errorf("message %q lacks %q", msg, w)
 				}
 			}
+			if strings.Contains(msg, "hunter2") {
+				t.Errorf("message %q shows the redirect's credentials", msg)
+			}
 		})
+	}
+}
+
+// TestRedirectError_WarnsOfADowngrade: pointing PIHOLE_URL at an http
+// address an https one redirects to would send the password unencrypted.
+func TestRedirectError_WarnsOfADowngrade(t *testing.T) {
+	from, _ := url.Parse("https://pi.lan/api/auth")
+	msg := newRedirectError(from, "http://pi.lan/api/auth", "/api").Error()
+	for _, want := range []string{"from https to http", "unencrypted", "find out why"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message %q lacks %q", msg, want)
+		}
 	}
 }
 

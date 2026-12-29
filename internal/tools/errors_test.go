@@ -29,6 +29,56 @@ func TestToolError_AuthError(t *testing.T) {
 	}
 }
 
+// TestToolError_ProxyRefusal: a 401 or 403 without Pi-hole's reply format is
+// usually an authenticating proxy refusing the server, whose fix is the
+// proxy's credentials, and sometimes a proxy hiding Pi-hole's own refusal
+// behind an error page. The advice leads with the first and names the second.
+func TestToolError_ProxyRefusal(t *testing.T) {
+	for name, err := range map[string]error{
+		"401": &pihole.AuthError{APIError: &pihole.APIError{StatusCode: 401, Message: "HTTP 401", NotFromPiHole: true}},
+		"403": &pihole.ForbiddenError{APIError: &pihole.APIError{StatusCode: 403, Message: "HTTP 403", NotFromPiHole: true}},
+		"401 at login": fmt.Errorf("logging in: %w",
+			&pihole.AuthError{APIError: &pihole.APIError{StatusCode: 401, Message: "authentication failed: HTTP 401", NotFromPiHole: true}}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := mustText(t, toolError("get stats", err))
+			for _, want := range []string{"not in Pi-hole's API format", "user:password in PIHOLE_URL", "PIHOLE_CUSTOM_HEADERS",
+				"replaces error pages", "PIHOLE_<n>_PASSWORD"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("message lacks %q: %s", want, text)
+				}
+			}
+			if strings.Contains(text, "Check PIHOLE_PASSWORD") {
+				t.Errorf("message leads with Pi-hole's password advice for a reply Pi-hole did not send: %s", text)
+			}
+		})
+	}
+}
+
+// TestRefusalHint: only a refusal for want of credentials gets advice, and
+// Pi-hole's own refusal keeps the password advice.
+func TestRefusalHint(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"Pi-hole 401":     {&pihole.AuthError{APIError: &pihole.APIError{StatusCode: 401}}, "Check PIHOLE_PASSWORD"},
+		"proxy 401":       {&pihole.AuthError{APIError: &pihole.APIError{StatusCode: 401, NotFromPiHole: true}}, "PIHOLE_CUSTOM_HEADERS"},
+		"proxy 403":       {&pihole.ForbiddenError{APIError: &pihole.APIError{StatusCode: 403, NotFromPiHole: true}}, "PIHOLE_CUSTOM_HEADERS"},
+		"Pi-hole 403":     {&pihole.ForbiddenError{APIError: &pihole.APIError{StatusCode: 403, Hint: "app_sudo"}}, ""},
+		"other API 5xx":   {&pihole.APIError{StatusCode: 502, NotFromPiHole: true}, ""},
+		"transport":       {errors.New("dial tcp: connection refused"), ""},
+		"no error at all": {nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := RefusalHint(tc.err)
+			if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
+				t.Errorf("RefusalHint = %q, want it to contain %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestToolError_RateLimitError(t *testing.T) {
 	err := &pihole.RateLimitError{APIError: &pihole.APIError{StatusCode: 429, Message: "Rate limit exceeded"}}
 	result := toolError("list domains", err)

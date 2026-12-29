@@ -8,13 +8,30 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+## [v0.12.0] - 2026-12-29
+
+### Highlights
+
+v0.12.0 lets the server reach a Pi-hole that sits behind an authenticating proxy. A proxy that takes HTTP Basic, such as Authentik with an app password, already worked with the credentials in `PIHOLE_URL`. One that wants something else, such as a Cloudflare Access service token, can now be given its headers with `PIHOLE_CUSTOM_HEADERS`, which [@cuthulino](https://github.com/cuthulino) contributed in [#120](https://github.com/hexamatic/pihole-mcp/pull/120). The headers go with every request, the login and the logout included, are checked at startup so a mistake stops the server rather than being sent, and never appear in output or logs.
+
+Two things also change for anyone already behind a proxy. A refusal from the proxy used to be reported as a wrong Pi-hole password, and it is now told apart, with advice on what the proxy needs. Each such refusal also left a Pi-hole session behind until it timed out, so a proxy that refused now and then could fill Pi-hole's API sessions and lock out the web interface; the server now logs the old session out first.
+
 ### Added
 
 - **A Pi-hole behind an authenticating proxy that needs more than HTTP Basic can now be reached.** Cloudflare Access, for example, wants a service token's `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers on every request, and the server had no way to send them. `PIHOLE_CUSTOM_HEADERS` (`PIHOLE_<n>_CUSTOM_HEADERS` for a numbered instance) adds `Name: value` headers, one per line or separated by `\n`, to every request to that Pi-hole, the login and the logout included, and `PIHOLE_CUSTOM_HEADERS_FILE` reads them from a file such as a mounted secret. They are checked at startup: a malformed line, a header given twice or left empty, a header the server manages itself, or an `Authorization` header beside credentials in `PIHOLE_URL` is refused, naming the variable and the line but never the value, and `-check` lists the header names it read. A proxy that takes HTTP Basic, such as Authentik with an app password, already works with the credentials in `PIHOLE_URL`, and the README now says so. Contributed by [@cuthulino](https://github.com/cuthulino) ([#120](https://github.com/hexamatic/pihole-mcp/pull/120)).
 
 ### Changed
 
+- **A refusal from a proxy in front of Pi-hole is no longer reported as a wrong password.** A 401 or 403 without Pi-hole's reply format was answered by something in front of Pi-hole, usually an authenticating proxy, and the error used to say only to check `PIHOLE_PASSWORD`. It now says the reply was not Pi-hole's and how to give the server credentials the proxy accepts, and still names the password for a proxy that hides Pi-hole's own refusal behind an error page, in tool errors and in `-check`. `-check` also gives the password advice for Pi-hole's own refusal, which it used to leave out.
+- **A redirect to another host or port now asks you to check it before pointing `PIHOLE_URL` there.** A redirect whose address still held Pi-hole's API path was answered with the address to set, wherever it pointed. Every login sends the Pi-hole password, and every request the custom headers, to `PIHOLE_URL`, so the error now says when the address is on another host or port and to check it is your Pi-hole first, and warns that a redirect from https to http would send them unencrypted.
 - **A redirect to a sign-in page now says how to get past it.** When something in front of Pi-hole redirects the server to a sign-in page, the error used to say only to point `PIHOLE_URL` somewhere else. It now also says how to give the server credentials the proxy accepts: `user:password` in `PIHOLE_URL` for HTTP Basic, or `PIHOLE_CUSTOM_HEADERS` for anything else.
+
+### Fixed
+
+- **A change that a proxy answered for is no longer reported as done.** A sign-in page served with a 200 rather than a redirect, or a redirect status with no address, used to pass for Pi-hole's reply, so a deletion or a gravity rebuild that never reached Pi-hole was reported as done. Pi-hole's API never answers with a web page, so both are now errors that say what answered and how to get past it.
+- **Text from a reply no longer carries the credentials the server sent.** A proxy that echoed a custom header value, the Pi-hole password, the session ID or the credentials in `PIHOLE_URL` in a reply shaped like Pi-hole's had it passed on to tool errors and `-check`. Every credential the server sends is now hidden in such text, and the reason for a refused login is only taken from a reply that is Pi-hole's.
+- **A malformed redirect address no longer shows the credentials in it.** An address without the two slashes after the scheme, such as `http:user:secret@host`, was printed whole in the redirect error. Only a well-formed http or https address is shown now.
+- **A proxy refusing a request no longer leaves a Pi-hole session behind.** On a 401 the server logs in again, and the old session was left to time out. When the 401 came from a proxy rather than Pi-hole, that session was still live and held one of Pi-hole's API seats (`webserver.api.max_sessions`, 16 by default) for 30 minutes, so a proxy that refused now and then could fill the pool and lock out the web interface. The old session is now logged out first. If Pi-hole does not confirm the logout, no more than five sessions are left behind in any 30 minutes, or until the server sees FTL restart; after that the server keeps its session and reports the refusal rather than logging in again.
 
 ## [v0.11.0] - 2026-12-21
 
@@ -931,7 +948,8 @@ docker pull ghcr.io/hexamatic/pihole-mcp:0.1.0
 
 See the [README](https://github.com/hexamatic/pihole-mcp#readme) for client-specific setup guides (Claude Desktop, Cursor, Windsurf, VS Code, Cline).
 
-[Unreleased]: https://github.com/hexamatic/pihole-mcp/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/hexamatic/pihole-mcp/compare/v0.12.0...HEAD
+[v0.12.0]: https://github.com/hexamatic/pihole-mcp/compare/v0.11.0...v0.12.0
 [v0.11.0]: https://github.com/hexamatic/pihole-mcp/compare/v0.10.1...v0.11.0
 [v0.10.1]: https://github.com/hexamatic/pihole-mcp/compare/v0.10.0...v0.10.1
 [v0.10.0]: https://github.com/hexamatic/pihole-mcp/compare/v0.9.0...v0.10.0
