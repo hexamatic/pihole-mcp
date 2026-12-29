@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -378,6 +379,7 @@ func TestLoad_CustomHeadersRejectsControlCharAtEdge(t *testing.T) {
 		"leading form feed":               "X-A: \fabc",
 		"second CR before a line end":     "X-A: abc\r\r\nX-B: def",
 		"bare CR at the end":              "X-A: abc\r",
+		"CR before an escaped separator":  "X-A: abc\r" + `\nX-B: def`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("PIHOLE_URL", "http://localhost:8081")
@@ -387,5 +389,33 @@ func TestLoad_CustomHeadersRejectsControlCharAtEdge(t *testing.T) {
 				t.Errorf("err = %v, want the control-character error", err)
 			}
 		})
+	}
+}
+
+// TestHeaderLines: the splitter reads the text once and rewrites nothing, so
+// no separator is built out of what another left behind.
+func TestHeaderLines(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		escaped bool
+		want    []string
+	}{
+		{"A: 1\nB: 2", false, []string{"A: 1", "B: 2"}},
+		{"A: 1\r\nB: 2\r\n", false, []string{"A: 1", "B: 2", ""}},
+		{`A: 1\nB: 2`, true, []string{"A: 1", "B: 2"}},
+		{`A: 1\nB: 2`, false, []string{`A: 1\nB: 2`}},
+		{`A: 1\nB: 2` + "\nC: 3", true, []string{"A: 1", "B: 2", "C: 3"}},
+		// A CR is a separator only with the line feed right after it.
+		{"A: 1\r\r\nB: 2", false, []string{"A: 1\r", "B: 2"}},
+		{"A: 1\rB: 2", false, []string{"A: 1\rB: 2"}},
+		{"A: 1\r" + `\nB: 2`, true, []string{"A: 1\r", "B: 2"}},
+		// A backslash before anything but n is part of the value.
+		{`A: C:\temp\nB: 2`, true, []string{`A: C:\temp`, "B: 2"}},
+		{`A: 1\`, true, []string{`A: 1\`}},
+		{"", false, []string{""}},
+	} {
+		if got := headerLines(tc.raw, tc.escaped); !slices.Equal(got, tc.want) {
+			t.Errorf("headerLines(%q, %v) = %q, want %q", tc.raw, tc.escaped, got, tc.want)
+		}
 	}
 }

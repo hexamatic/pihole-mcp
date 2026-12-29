@@ -429,6 +429,7 @@ func loadCustomHeaders(prefix string) (http.Header, string, error) {
 		return nil, "", fmt.Errorf("set either %s_CUSTOM_HEADERS or %s_CUSTOM_HEADERS_FILE, not both", prefix, prefix)
 	}
 	var raw, source string
+	escaped := false
 	switch {
 	case pathSet:
 		content, err := os.ReadFile(path) //nolint:gosec // G304: reading the operator-nominated header file is the point of this variable
@@ -443,19 +444,16 @@ func loadCustomHeaders(prefix string) (http.Header, string, error) {
 			return nil, "", fmt.Errorf("%s_CUSTOM_HEADERS_FILE %q is empty; write the headers to it or unset the variable", prefix, path)
 		}
 	case inlineSet:
-		// In the variable, the two characters \n also end a line, for the
-		// places a setting takes a single line: an MCP Registry install form,
-		// docker --env-file, systemd. The file is read as written, so a value
-		// that contains a backslash followed by n goes there.
-		raw = strings.ReplaceAll(inline, `\n`, "\n")
+		raw = inline
 		source = prefix + "_CUSTOM_HEADERS"
+		escaped = true
 	default:
 		return nil, "", nil
 	}
 
 	header := http.Header{}
 	firstLine := map[string]int{}
-	for i, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+	for i, line := range headerLines(raw, escaped) {
 		n := i + 1
 		// Only spaces and tabs are trimmed. Any control character at either
 		// end, a CR that is not part of a CRLF line end included, stays for
@@ -499,6 +497,40 @@ func loadCustomHeaders(prefix string) (http.Header, string, error) {
 		return nil, "", nil
 	}
 	return header, source, nil
+}
+
+// headerLines splits custom headers into lines at a line feed or a CRLF and,
+// when escaped is set, at the two characters \n. The variable sets escaped,
+// for the places a setting takes a single line: an MCP Registry install form,
+// docker --env-file, systemd. A file is read with real line breaks only, so a
+// value that contains a backslash followed by n goes there.
+//
+// It reads raw once, left to right, and changes nothing in it. Rewriting the
+// text in steps instead (decoding \n, then folding CRLF) let one step build a
+// separator out of what another left, and a CR before the two characters \n
+// vanished from the value rather than being refused.
+func headerLines(raw string, escaped bool) []string {
+	var lines []string
+	start := 0
+	for i := 0; i < len(raw); {
+		width := 0
+		switch {
+		case raw[i] == '\n':
+			width = 1
+		case raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n':
+			width = 2
+		case escaped && raw[i] == '\\' && i+1 < len(raw) && raw[i+1] == 'n':
+			width = 2
+		}
+		if width == 0 {
+			i++
+			continue
+		}
+		lines = append(lines, raw[start:i])
+		i += width
+		start = i
+	}
+	return append(lines, raw[start:])
 }
 
 // managedHeaders are refused in custom headers:
