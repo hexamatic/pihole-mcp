@@ -362,6 +362,27 @@ func TestRedirectError_UpgradeFromAnotherPortIsChecked(t *testing.T) {
 	}
 }
 
+// TestRedirectError_UpgradeOnTheSamePort: a move to https that keeps the port,
+// such as nginx sending plain http on its TLS port to https, is the same
+// server, and gets the upgrade advice with its warning about cleartext.
+func TestRedirectError_UpgradeOnTheSamePort(t *testing.T) {
+	for _, tc := range []struct{ from, to, base string }{
+		{"http://pi.lan:443/api/auth", "https://pi.lan/api/auth", "https://pi.lan"},
+		{"http://pi.lan:8443/api/auth", "https://pi.lan:8443/api/auth", "https://pi.lan:8443"},
+	} {
+		from, _ := url.Parse(tc.from)
+		e := newRedirectError(from, tc.to, "/api")
+		if !e.Upgrade || e.OtherOrigin {
+			t.Errorf("%s to %s: Upgrade = %v, OtherOrigin = %v; want an upgrade", tc.from, tc.to, e.Upgrade, e.OtherOrigin)
+		}
+		for _, want := range []string{"redirects from http to https", "set PIHOLE_URL to " + tc.base + ",", "unencrypted"} {
+			if !strings.Contains(e.Error(), want) {
+				t.Errorf("%s to %s: error %q does not contain %q", tc.from, tc.to, e.Error(), want)
+			}
+		}
+	}
+}
+
 func TestRedirectError_SaysWhatToSetPIHOLE_URLTo(t *testing.T) {
 	from, _ := url.Parse("http://pi.lan/api/auth")
 	for _, tc := range []struct {
