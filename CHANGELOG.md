@@ -8,6 +8,14 @@ The release body on GitHub for each tagged version is sourced from the matching 
 
 ## [Unreleased]
 
+## [v0.12.0] - 2026-12-29
+
+### Highlights
+
+v0.12.0 lets the server reach a Pi-hole that sits behind an authenticating proxy. A proxy that takes HTTP Basic, such as Authentik with an app password, already worked with the credentials in `PIHOLE_URL`. One that wants something else, such as a Cloudflare Access service token, can now be given its headers with `PIHOLE_CUSTOM_HEADERS`, which [@cuthulino](https://github.com/cuthulino) contributed in [#120](https://github.com/hexamatic/pihole-mcp/pull/120). The headers go with every request, the login and the logout included, are checked at startup so a mistake stops the server rather than being sent, and never appear in output or logs.
+
+Two things also change for anyone already behind a proxy. A refusal from the proxy used to be reported as a wrong Pi-hole password, and it is now told apart, with advice on what the proxy needs. Each such refusal also left a Pi-hole session behind until it timed out, so a proxy that refused now and then could fill Pi-hole's API sessions and lock out the web interface; the server now logs the old session out first.
+
 ### Added
 
 - **A Pi-hole behind an authenticating proxy that needs more than HTTP Basic can now be reached.** Cloudflare Access, for example, wants a service token's `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers on every request, and the server had no way to send them. `PIHOLE_CUSTOM_HEADERS` (`PIHOLE_<n>_CUSTOM_HEADERS` for a numbered instance) adds `Name: value` headers, one per line or separated by `\n`, to every request to that Pi-hole, the login and the logout included, and `PIHOLE_CUSTOM_HEADERS_FILE` reads them from a file such as a mounted secret. They are checked at startup: a malformed line, a header given twice or left empty, a header the server manages itself, or an `Authorization` header beside credentials in `PIHOLE_URL` is refused, naming the variable and the line but never the value, and `-check` lists the header names it read. A proxy that takes HTTP Basic, such as Authentik with an app password, already works with the credentials in `PIHOLE_URL`, and the README now says so. Contributed by [@cuthulino](https://github.com/cuthulino) ([#120](https://github.com/hexamatic/pihole-mcp/pull/120)).
@@ -936,7 +944,8 @@ docker pull ghcr.io/hexamatic/pihole-mcp:0.1.0
 
 See the [README](https://github.com/hexamatic/pihole-mcp#readme) for client-specific setup guides (Claude Desktop, Cursor, Windsurf, VS Code, Cline).
 
-[Unreleased]: https://github.com/hexamatic/pihole-mcp/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/hexamatic/pihole-mcp/compare/v0.12.0...HEAD
+[v0.12.0]: https://github.com/hexamatic/pihole-mcp/compare/v0.11.0...v0.12.0
 [v0.11.0]: https://github.com/hexamatic/pihole-mcp/compare/v0.10.1...v0.11.0
 [v0.10.1]: https://github.com/hexamatic/pihole-mcp/compare/v0.10.0...v0.10.1
 [v0.10.0]: https://github.com/hexamatic/pihole-mcp/compare/v0.9.0...v0.10.0
